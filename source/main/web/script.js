@@ -3726,6 +3726,7 @@ function processReturnCmd(data) {
             configureParamSwitch("looparound", data['LOOP_AROUND']);
             configureParamSwitch("midienabled", data['S_MIDI_EN']);
             configureParamSelect("midichannel", data['S_MIDI_CH']);                    
+            configureParamSwitch("midifeedback", data['MIDI_FEEDBACK']);
             configureParamSwitch("btmidicc", data['BT_MIDI_CC']);
             configureParamSelect("wifimode", data['WIFI_MODE']);                    
             configureParamSelect("wifitxpower", data['WIFI_POWER']);                
@@ -4010,6 +4011,8 @@ function saveSettings() {
 
         var midienabled = document.getElementById("midienabled").checked;
         var midienableden = midienabled ? 1 : 0;
+        var midifeedback = document.getElementById("midifeedback").checked;
+        var midifeedbacken = midifeedback ? 1 : 0;
         
         var midichannel = document.getElementById("midichannel").value;
         var footmode = document.getElementById("intfslay").value;
@@ -4104,6 +4107,7 @@ function saveSettings() {
                 "LOOP_AROUND": looparounden,
                 "S_MIDI_EN": midienableden,
                 "S_MIDI_CH": parseInt(midichannel),
+                "MIDI_FEEDBACK": midifeedbacken,
                 "FOOTSW_MODE": parseInt(footmode),
                 "BT_MIDI_CC": btmidiccen,
                 "SCREEN_ROT": parseInt(screenrot),

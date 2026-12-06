@@ -18,13 +18,15 @@ limitations under the License.
 #ifndef _FOOTSWITCHES_H
 #define _FOOTSWITCHES_H
 
+#include "midi_feedback.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 void footswitches_init(i2c_master_bus_handle_t bus_handle, SemaphoreHandle_t I2CMutex);
 void footswitches_handle(void);
-void footswitch_handle_midi_cc(uint8_t value);
+void footswitch_handle_midi_cc(uint8_t value, midi_feedback_source_t source);
 
 #ifdef __cplusplus
 } /*extern "C"*/

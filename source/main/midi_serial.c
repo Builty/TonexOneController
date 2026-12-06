@@ -49,6 +49,7 @@ static const char *TAG = "app_midi_serial";
 
 static uint8_t midi_serial_buffer[MIDI_SERIAL_BUFFER_SIZE];
 static uint8_t midi_serial_channel = 0;
+static uint8_t midi_serial_ready;
 
 /****************************************************************************
 * NAME:        
@@ -102,6 +103,7 @@ static void __attribute__((unused)) midi_serial_task(void *arg)
     ESP_ERROR_CHECK(uart_param_config(UART_PORT_NUM, &uart_config));
 
     ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    midi_serial_ready = 1;
 
     // enable pullup on RX line, to help if pin is floating and Midi serial is enabled
     gpio_pullup_en(UART_RX_PIN);
@@ -118,10 +120,10 @@ static void __attribute__((unused)) midi_serial_task(void *arg)
         if (rx_length != 0)
         {
             // process data
-            midi_helper_process_incoming_data(midi_serial_buffer, rx_length, midi_serial_channel, 1);
+            midi_helper_process_incoming_data(midi_serial_buffer, rx_length, midi_serial_channel, 1, MIDI_FEEDBACK_SOURCE_WIRED);
 
 #if CONFIG_TONEX_CONTROLLER_ENABLE_MIDI_THRU
-            if (UART_TX_PIN != -1)
+            if (UART_TX_PIN != -1 && !control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE))
             {
                 // send it back out the TX (midi through)
                 uart_write_bytes(UART_PORT_NUM, midi_serial_buffer, rx_length);
@@ -174,4 +176,29 @@ void midi_serial_init(void)
 #else
     xTaskCreatePinnedToCore(midi_serial_task, "MIDIS", MIDI_SERIAL_TASK_STACK_SIZE, NULL, MIDI_SERIAL_TASK_PRIORITY, NULL, 1);
 #endif    
+}
+
+esp_err_t midi_serial_send_cc(uint8_t channel, uint8_t cc, uint8_t value)
+{
+#if CONFIG_TONEX_CONTROLLER_MIDI_NOT_SUPPORTED
+    (void)channel;
+    (void)cc;
+    (void)value;
+    return ESP_ERR_NOT_SUPPORTED;
+#else
+    uint8_t message[3];
+
+    if (!midi_serial_ready || UART_TX_PIN == -1 ||
+        !control_get_config_item_int(CONFIG_ITEM_MIDI_ENABLE))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    message[0] = 0xB0 | (channel & 0x0F);
+    message[1] = cc & 0x7F;
+    message[2] = value & 0x7F;
+
+    int written = uart_write_bytes(UART_PORT_NUM, (const char*)message, sizeof(message));
+    return written == sizeof(message) ? ESP_OK : ESP_FAIL;
+#endif
 }

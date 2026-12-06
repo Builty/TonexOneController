@@ -51,6 +51,7 @@ limitations under the License.
 #include "task_priorities.h"
 #include "midi_control.h"
 #include "midi_helper.h"
+#include "midi_feedback.h"
 #include "display.h"
 
 static const char *TAG = "MidiBT";
@@ -98,6 +99,9 @@ static bool Isconnecting    = false;
 static bool stop_scan_done  = false;
 
 static uint8_t midi_serial_channel = 0;
+static bool ble_peripheral_connected;
+static bool ble_peripheral_notify_enabled;
+static bool ble_central_midi_ready;
 static uint16_t search_start_handle = 0xFFFF;
 static uint16_t search_end_handle = 0;
 static esp_gattc_descr_elem_t *descr_elem_result_a  = NULL;
@@ -124,6 +128,8 @@ struct gattc_profile_inst
     uint16_t service_start_handle;
     uint16_t service_end_handle;
     uint16_t char_handle;
+    uint16_t write_char_handle;
+    uint8_t write_without_response;
     esp_bd_addr_t remote_bda;
 };
 
@@ -590,44 +596,29 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
             ESP_LOGI(GATTS_TAG, "value len %d, value ", param->write.len);
             //ESP_LOG_BUFFER_HEX(GATTS_TAG, param->write.value, param->write.len);
 
-            // handle Midi data.
-            midi_helper_process_incoming_data(param->write.value, param->write.len, midi_serial_channel, 1);            
-
-            if (gls_profile_tab[PROFILE_A_APP_ID].descr_handle == param->write.handle && param->write.len == 2)
+            if (gls_profile_tab[PROFILE_A_APP_ID].char_handle == param->write.handle)
+            {
+                midi_helper_process_incoming_data(param->write.value, param->write.len, midi_serial_channel, 1,
+                                                  MIDI_FEEDBACK_SOURCE_BLE_PERIPHERAL);
+            }
+            else if (gls_profile_tab[PROFILE_A_APP_ID].descr_handle == param->write.handle && param->write.len == 2)
             {
                 uint16_t descr_value = param->write.value[1]<<8 | param->write.value[0];
                 if (descr_value == 0x0001)
                 {
-                    if (a_property & ESP_GATT_CHAR_PROP_BIT_NOTIFY){
-                        ESP_LOGI(GATTS_TAG, "Notification enable");
-                        uint8_t notify_data[15];
-                        for (int i = 0; i < sizeof(notify_data); ++i)
-                        {
-                            notify_data[i] = i%0xff;
-                        }
-                        //the size of notify_data[] need less than MTU size
-                        esp_ble_gatts_send_indicate(gatts_if, param->write.conn_id, gls_profile_tab[PROFILE_A_APP_ID].char_handle,
-                                                sizeof(notify_data), notify_data, false);
-                    }
+                    ESP_LOGI(GATTS_TAG, "Notification enable");
+                    ble_peripheral_notify_enabled = true;
+                    midi_feedback_request_snapshot();
                 }
                 else if (descr_value == 0x0002)
                 {
-                    if (a_property & ESP_GATT_CHAR_PROP_BIT_INDICATE)
-                    {
-                        ESP_LOGI(GATTS_TAG, "Indication enable");
-                        uint8_t indicate_data[15];
-                        for (int i = 0; i < sizeof(indicate_data); ++i)
-                        {
-                            indicate_data[i] = i%0xff;
-                        }
-                        
-                        //the size of indicate_data[] need less than MTU size
-                        esp_ble_gatts_send_indicate(gatts_if, param->write.conn_id, gls_profile_tab[PROFILE_A_APP_ID].char_handle,
-                                                sizeof(indicate_data), indicate_data, true);
-                    }
+                    ESP_LOGI(GATTS_TAG, "Indication enable");
+                    ble_peripheral_notify_enabled = true;
+                    midi_feedback_request_snapshot();
                 }
                 else if (descr_value == 0x0000)
                 {
+                    ble_peripheral_notify_enabled = false;
                     ESP_LOGI(GATTS_TAG, "Notification/Indication disable");
                 }
                 else
@@ -739,6 +730,9 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
         esp_ble_gap_update_conn_params(&conn_params);
 
         ESP_LOGI(GATTS_TAG, "Connected, conn_id %u, remote "ESP_BD_ADDR_STR"", param->connect.conn_id, ESP_BD_ADDR_HEX(param->connect.remote_bda));
+        gls_profile_tab[PROFILE_A_APP_ID].conn_id = param->connect.conn_id;
+        ble_peripheral_connected = true;
+        ble_peripheral_notify_enabled = false;
         
         // start security connect with peer device when receive the connect event sent by the master
         esp_ble_set_encryption(param->connect.remote_bda, ESP_BLE_SEC_ENCRYPT_MITM);
@@ -748,6 +742,8 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
 
     case ESP_GATTS_DISCONNECT_EVT:
         ESP_LOGI(GATTS_TAG, "Disconnected, remote "ESP_BD_ADDR_STR", reason 0x%02x", ESP_BD_ADDR_HEX(param->disconnect.remote_bda), param->disconnect.reason);
+        ble_peripheral_connected = false;
+        ble_peripheral_notify_enabled = false;
         esp_ble_gap_start_advertising(&adv_params);
         control_set_bt_status(0);
 
@@ -991,7 +987,14 @@ static void __attribute__((unused)) gattc_profile_a_event_handler(esp_gattc_cb_e
 
                                         DEBUG_LOG_BT("GATC conn");
                                     }
-                                }  
+                                }
+                                if (char_elem_result[character_loop].properties &
+                                    (ESP_GATT_CHAR_PROP_BIT_WRITE | ESP_GATT_CHAR_PROP_BIT_WRITE_NR))
+                                {
+                                    gl_profile_tab.write_char_handle = char_elem_result[character_loop].char_handle;
+                                    gl_profile_tab.write_without_response =
+                                        (char_elem_result[character_loop].properties & ESP_GATT_CHAR_PROP_BIT_WRITE_NR) != 0;
+                                }
                             }                   
                         }
                         else
@@ -1084,7 +1087,9 @@ static void __attribute__((unused)) gattc_profile_a_event_handler(esp_gattc_cb_e
             //ESP_LOG_BUFFER_HEX(GATTC_TAG, p_data->notify.value, p_data->notify.value_len);
 
             // handle Midi data.
-            midi_helper_process_incoming_data(p_data->notify.value, p_data->notify.value_len, midi_serial_channel, control_get_config_item_int(CONFIG_ITEM_ENABLE_BT_MIDI_CC));            
+            midi_helper_process_incoming_data(p_data->notify.value, p_data->notify.value_len, midi_serial_channel,
+                                              control_get_config_item_int(CONFIG_ITEM_ENABLE_BT_MIDI_CC),
+                                              MIDI_FEEDBACK_SOURCE_BLE_CENTRAL);
             break;
 
         case ESP_GATTC_WRITE_DESCR_EVT:
@@ -1094,19 +1099,8 @@ static void __attribute__((unused)) gattc_profile_a_event_handler(esp_gattc_cb_e
                 break;
             }
             ESP_LOGI(GATTC_TAG, "write descr success");
-            
-            uint8_t write_char_data[35];
-            for (int i = 0; i < sizeof(write_char_data); ++i)
-            {
-                write_char_data[i] = i % 256;
-            }
-            esp_ble_gattc_write_char( gattc_if,
-                                    gl_profile_tab.conn_id,
-                                    gl_profile_tab.char_handle,
-                                    sizeof(write_char_data),
-                                    write_char_data,
-                                    ESP_GATT_WRITE_TYPE_RSP,
-                                    ESP_GATT_AUTH_REQ_NONE);
+            ble_central_midi_ready = true;
+            midi_feedback_request_snapshot();
             break;
 
         case ESP_GATTC_WRITE_CHAR_EVT:
@@ -1118,7 +1112,6 @@ static void __attribute__((unused)) gattc_profile_a_event_handler(esp_gattc_cb_e
             {
                 ESP_LOGI(GATTC_TAG, "write char success");
             }
-            start_scan();
             break;
 
         case ESP_GATTC_SRVC_CHG_EVT: 
@@ -1131,6 +1124,9 @@ static void __attribute__((unused)) gattc_profile_a_event_handler(esp_gattc_cb_e
         case ESP_GATTC_DISCONNECT_EVT:
             //Start scanning again
             start_scan();
+            ble_central_midi_ready = false;
+            gl_profile_tab.char_handle = 0;
+            gl_profile_tab.write_char_handle = 0;
 
             // update UI to show a BT disconnected
             control_set_bt_status(0);
@@ -1678,4 +1674,46 @@ void midi_delete_bluetooth_bonds(void)
 void midi_init(void)
 {
     init_BLE();
+}
+
+esp_err_t midi_control_send_cc(uint8_t channel, uint8_t cc, uint8_t value, midi_feedback_source_t source)
+{
+    uint16_t timestamp = (uint16_t)((esp_timer_get_time() / 1000) & 0x1FFF);
+    uint8_t midi_data[5] = {
+        (uint8_t)(0x80 | ((timestamp >> 7) & 0x3F)),
+        (uint8_t)(0x80 | (timestamp & 0x7F)),
+        (uint8_t)(0xB0 | (channel & 0x0F)),
+        (uint8_t)(cc & 0x7F),
+        (uint8_t)(value & 0x7F)
+    };
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+
+    if (source != MIDI_FEEDBACK_SOURCE_BLE_PERIPHERAL &&
+        ble_peripheral_connected && ble_peripheral_notify_enabled)
+    {
+        result = esp_ble_gatts_send_indicate(gls_profile_tab[PROFILE_A_APP_ID].gatts_if,
+                                              gls_profile_tab[PROFILE_A_APP_ID].conn_id,
+                                              gls_profile_tab[PROFILE_A_APP_ID].char_handle,
+                                              sizeof(midi_data), midi_data, false);
+    }
+
+    if (source != MIDI_FEEDBACK_SOURCE_BLE_CENTRAL &&
+        ble_central_midi_ready && gl_profile_tab.write_char_handle != 0)
+    {
+        esp_gatt_write_type_t write_type = gl_profile_tab.write_without_response ?
+                                           ESP_GATT_WRITE_TYPE_NO_RSP : ESP_GATT_WRITE_TYPE_RSP;
+        esp_err_t err = esp_ble_gattc_write_char(gl_profile_tab.gattc_if,
+                                                 gl_profile_tab.conn_id,
+                                                 gl_profile_tab.write_char_handle,
+                                                 sizeof(midi_data),
+                                                 midi_data,
+                                                 write_type,
+                                                 ESP_GATT_AUTH_REQ_NONE);
+        if (err == ESP_OK || result == ESP_ERR_INVALID_STATE)
+        {
+            result = err;
+        }
+    }
+
+    return result;
 }

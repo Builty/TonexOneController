@@ -40,6 +40,7 @@ limitations under the License.
 #include "usb/usb_host.h"
 #include "esp_task_wdt.h"
 #include "usb_comms.h"
+#include "midi_feedback.h"
 #include "usb/cdc_acm_host.h"
 #include "main.h"
 #include "usb_tonex_common.h"
@@ -370,6 +371,11 @@ void class_driver_task(void *arg)
                 }
             }
 
+            if (s->device_type == DEVICE_TYPE_MODELLER)
+            {
+                control_reset_sync_complete();
+            }
+
             vTaskDelay(pdMS_TO_TICKS(5));
         }
 
@@ -386,7 +392,14 @@ void class_driver_task(void *arg)
             {
                 ESP_LOGI(TAG, "USB close device");
 
-                usb_host_interface_release(driver_obj.client_hdl, s->drv.dev_hdl, 1);
+                if (s->device_type == DEVICE_TYPE_MIDI_CONTROLLER)
+                {
+                    usb_midi_device_deinit();
+                }
+                else
+                {
+                    usb_host_interface_release(driver_obj.client_hdl, s->drv.dev_hdl, 1);
+                }
 
                 if (s->device_type == DEVICE_TYPE_MODELLER)
                 {
@@ -425,6 +438,7 @@ void class_driver_task(void *arg)
                     }
 
                     AmpModellerType = AMP_MODELLER_NONE;
+                    control_reset_sync_complete();
 
                     // update UI
                     control_set_usb_status(0);
@@ -652,6 +666,11 @@ void usb_request_tuner(uint8_t state)
 *****************************************************************************/
 void usb_modify_parameter(uint16_t index, float value)
 {
+    usb_modify_parameter_from_source(index, value, MIDI_FEEDBACK_SOURCE_LOCAL);
+}
+
+void usb_modify_parameter_from_source(uint16_t index, float value, midi_feedback_source_t source)
+{
     tUSBMessage message;
 
     ESP_LOGI(TAG, "usb_modify_parameter: %d, %f", (int)index, value);            
@@ -665,11 +684,17 @@ void usb_modify_parameter(uint16_t index, float value)
         message.Command = USB_COMMAND_MODIFY_PARAMETER;
         message.Payload = index;
         message.PayloadFloat = value;
+        midi_feedback_mark_parameter_source(source, index, value);
 
         // send to queue
         if (xQueueSend(usb_input_queue, (void*)&message, 0) != pdPASS)
         {
             ESP_LOGE(TAG, "usb_modify_parameter queue send failed!");            
+            midi_feedback_clear_parameter_source(source, index, value);
+        }
+        else
+        {
+            midi_feedback_queue_parameter(source, index, value);
         }
     }
 }

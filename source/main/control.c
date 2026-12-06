@@ -46,6 +46,7 @@ limitations under the License.
 #include "SX1509.h"
 #include "valeton_params.h"
 #include "midi_helper.h"
+#include "midi_feedback.h"
 #include "leds.h"
 
 #define CTRL_TASK_STACK_SIZE                (3 * 1024)
@@ -177,7 +178,8 @@ typedef struct __attribute__ ((packed))
     // serial Midi flags
     uint8_t MidiSerialEnable: 1;
     uint8_t EnableBTmidiCC: 1;
-    uint8_t MidiSpares: 6;
+    uint8_t MidiFeedbackEnable: 1;
+    uint8_t MidiSpares: 5;
 
     uint8_t MidiChannel;
 } tSMidiConfig;
@@ -591,6 +593,12 @@ static uint8_t process_control_command(tControlMessage* message)
                 {
                     ESP_LOGI(TAG, "Config set BT Midi CC enable %d", (int)message->Value);
                     ControlData.ConfigData.MidiConfig.EnableBTmidiCC = (uint8_t)message->Value;
+                } break;
+
+                case CONFIG_ITEM_MIDI_FEEDBACK_ENABLE:
+                {
+                    ESP_LOGI(TAG, "Config set MIDI feedback enable %d", (int)message->Value);
+                    ControlData.ConfigData.MidiConfig.MidiFeedbackEnable = (uint8_t)message->Value;
                 } break;
 
                 case CONFIG_ITEM_WIFI_MODE:
@@ -1256,6 +1264,11 @@ void control_sync_preset_details(uint16_t index, char* name)
 
     ESP_LOGI(TAG, "control_sync_preset_details index: %d, name: %s", (int)index, name);
 
+    if (ControlData.SyncComplete && ControlData.PresetIndex != index)
+    {
+        control_reset_sync_complete();
+    }
+
     message.Event = EVENT_SET_PRESET_DETAILS;
     message.Value = index;
 
@@ -1643,6 +1656,11 @@ uint32_t control_get_config_item_int(uint32_t item)
         case CONFIG_ITEM_ENABLE_BT_MIDI_CC:
         {
             value = ControlData.ConfigData.MidiConfig.EnableBTmidiCC;
+        } break;
+
+        case CONFIG_ITEM_MIDI_FEEDBACK_ENABLE:
+        {
+            value = ControlData.ConfigData.MidiConfig.MidiFeedbackEnable;
         } break;
 
         case CONFIG_ITEM_WIFI_MODE:
@@ -2093,7 +2111,17 @@ void control_set_skin_previous(void)
 *****************************************************************************/
 void control_set_sync_complete(void)
 {
-    ControlData.SyncComplete = 1;
+    if (!ControlData.SyncComplete)
+    {
+        ControlData.SyncComplete = 1;
+        midi_feedback_request_snapshot();
+    }
+}
+
+void control_reset_sync_complete(void)
+{
+    ControlData.SyncComplete = 0;
+    midi_feedback_clear_pending_sources();
 }
 
 /****************************************************************************
@@ -3070,6 +3098,7 @@ void control_set_default_config(void)
     ControlData.ConfigData.MidiConfig.MidiChannel = 1;
     ControlData.ConfigData.FootSwitchConfig.FootswitchMode = FOOTSWITCH_LAYOUT_1X2;
     ControlData.ConfigData.MidiConfig.EnableBTmidiCC = 0;
+    ControlData.ConfigData.MidiConfig.MidiFeedbackEnable = 0;
     memset((void*)ControlData.ConfigData.BTConfig.BTClientCustomName, 0, sizeof(ControlData.ConfigData.BTConfig.BTClientCustomName));
     strcpy(ControlData.ConfigData.BTConfig.BTPeripheralName, "TnxBT");   
     ControlData.ConfigData.WiFiConfig.WiFiMode = WIFI_MODE_ACCESS_POINT_TIMED;

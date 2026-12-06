@@ -153,7 +153,8 @@ enum ConfigItems
     CONFIG_ITEM_BT_PERIPHERAL_NAME,
     CONFIG_ITEM_INT_LCD_PANEL_PIXEL_CLOCK,
     CONFIG_ITEM_INT_LCD_PANEL_PORCH,
-    CONFIG_ITEM_SX1509_ADDRESS
+    CONFIG_ITEM_SX1509_ADDRESS,
+    CONFIG_ITEM_MIDI_FEEDBACK_ENABLE
 };
 
 enum BluetoothModes
@@ -344,6 +345,7 @@ uint8_t* control_get_preset_order(void);
 void control_set_pc_map(uint8_t* map);
 uint8_t* control_get_pc_map(void);
 void control_set_sync_complete(void);
+void control_reset_sync_complete(void);
 uint8_t control_get_sync_complete(void);
 uint32_t control_get_current_preset_index(void);
 uint32_t control_get_current_preset_order_index(void);

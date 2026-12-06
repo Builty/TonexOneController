@@ -18,11 +18,14 @@ limitations under the License.
 #ifndef _MIDI_SERIAL_H
 #define _MIDI_SERIAL_H
 
+#include "esp_err.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 void midi_serial_init(void);
+esp_err_t midi_serial_send_cc(uint8_t channel, uint8_t cc, uint8_t value);
 
 #ifdef __cplusplus
 } /*extern "C"*/

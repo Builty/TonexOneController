@@ -226,7 +226,7 @@ static void footswitch_change_bank(tFootswitchHandler* handler, const tFootswitc
 * RETURN:
 * NOTES:
 *****************************************************************************/
-static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, uint8_t index)
+static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, uint8_t index, midi_feedback_source_t source)
 {
     uint16_t param;
     float new_value;
@@ -254,7 +254,7 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
             }
 
             control_release_connected_modeller_params_locked_access();
-            usb_modify_parameter(param, new_value);
+            usb_modify_parameter_from_source(param, new_value, source);
         }
         else if (param_ptr[param].Type == MODELLER_PARAM_TYPE_SELECT)
         {
@@ -270,7 +270,7 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
                 new_value = (float)config->Value_1;
             }
 
-            midi_helper_adjust_param_via_midi(config->CC, new_value);
+            midi_helper_adjust_param_via_midi(config->CC, (uint8_t)new_value, source);
         }
         else if (param_ptr[param].Type == MODELLER_PARAM_TYPE_RANGE)
         {
@@ -289,7 +289,7 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
                 new_value = config->Value_1;
             }
 
-            midi_helper_adjust_param_via_midi(config->CC, new_value);
+            midi_helper_adjust_param_via_midi(config->CC, (uint8_t)new_value, source);
         }
         else
         {
@@ -833,7 +833,7 @@ static void footswitch_handle_effects(tFootswitchHandler* handler, tFootswitchEf
                     {
                         if (value == 1)
                         {
-                            footswitch_toggle_effect(&fx_handler[loop].config, loop);
+                            footswitch_toggle_effect(&fx_handler[loop].config, loop, MIDI_FEEDBACK_SOURCE_LOCAL);
 
                             // save the switch index
                             handler->index_pending = fx_handler[loop].config.Switch;
@@ -871,7 +871,7 @@ static void footswitch_handle_effects(tFootswitchHandler* handler, tFootswitchEf
 * RETURN:
 * NOTES:
 *****************************************************************************/
-void footswitch_handle_midi_cc(uint8_t value)
+void footswitch_handle_midi_cc(uint8_t value, midi_feedback_source_t source)
 {
     uint8_t layout_index = control_get_config_item_int(CONFIG_ITEM_EXT_FOOTSW_PRESET_LAYOUT);
     tFootswitchHandler* handler = &FootswitchControl.Handlers[FOOTSWITCH_HANDLER_EXTERNAL_PRESETS];
@@ -937,7 +937,7 @@ void footswitch_handle_midi_cc(uint8_t value)
         config.CC = control_get_config_item_int(CONFIG_ITEM_EXT_FOOTSW_EFFECT1_CC + (index * 4));
         config.Value_1 = control_get_config_item_int(CONFIG_ITEM_EXT_FOOTSW_EFFECT1_VAL1 + (index * 4));
         config.Value_2 = control_get_config_item_int(CONFIG_ITEM_EXT_FOOTSW_EFFECT1_VAL2 + (index * 4));
-        footswitch_toggle_effect(&config, index);
+        footswitch_toggle_effect(&config, index, source);
         return;
     }
 
