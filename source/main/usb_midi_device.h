@@ -30,6 +30,7 @@ void usb_midi_device_handle(class_driver_t* driver_obj);
 void usb_midi_device_init(class_driver_t* driver_obj, uint16_t vendor_id, uint16_t product_id, uint16_t interface_index, QueueHandle_t comms_queue);
 void usb_midi_device_deinit(void);
 esp_err_t usb_midi_device_send_cc(uint8_t channel, uint8_t cc, uint8_t value);
+esp_err_t usb_midi_device_send_sysex(const uint8_t* data, uint16_t length);
 
 #ifdef __cplusplus
 } /*extern "C"*/

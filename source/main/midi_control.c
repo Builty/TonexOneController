@@ -1717,3 +1717,90 @@ esp_err_t midi_control_send_cc(uint8_t channel, uint8_t cc, uint8_t value, midi_
 
     return result;
 }
+
+esp_err_t midi_control_send_sysex(const uint8_t* data, uint16_t length, midi_feedback_source_t source)
+{
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    uint16_t packets_sent = 0;
+
+    if (data == NULL || length == 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint16_t offset = 0;
+    while (offset < length)
+    {
+        uint16_t timestamp = (uint16_t)((esp_timer_get_time() / 1000) & 0x1FFF);
+        uint16_t remaining = length - offset;
+        uint16_t packet_length = 0;
+        uint8_t midi_data[20];
+
+        midi_data[0] = (uint8_t)(0x80 | ((timestamp >> 7) & 0x3F));
+
+        if (offset == 0)
+        {
+            midi_data[1] = (uint8_t)(0x80 | (timestamp & 0x7F));
+            packet_length = remaining > 18 ? 18 : remaining;
+            for (uint16_t i = 0; i < packet_length; i++)
+            {
+                midi_data[i + 2] = data[offset + i];
+            }
+            offset += packet_length;
+            packet_length += 2;
+        }
+        else
+        {
+            uint16_t raw_length = remaining > 19 ? 19 : remaining;
+            packet_length = raw_length + 1;
+            for (uint16_t i = 0; i < raw_length; i++)
+            {
+                midi_data[i + 1] = data[offset + i];
+            }
+            offset += raw_length;
+        }
+
+        if (source != MIDI_FEEDBACK_SOURCE_BLE_PERIPHERAL &&
+            ble_peripheral_connected && ble_peripheral_notify_enabled)
+        {
+            esp_err_t err = esp_ble_gatts_send_indicate(gls_profile_tab[PROFILE_A_APP_ID].gatts_if,
+                                                        gls_profile_tab[PROFILE_A_APP_ID].conn_id,
+                                                        gls_profile_tab[PROFILE_A_APP_ID].char_handle,
+                                                        packet_length, midi_data, false);
+            if (err == ESP_OK || result == ESP_ERR_INVALID_STATE)
+            {
+                result = err;
+            }
+            if (err == ESP_OK)
+            {
+                packets_sent++;
+            }
+        }
+
+        if (source != MIDI_FEEDBACK_SOURCE_BLE_CENTRAL &&
+            ble_central_midi_ready && gl_profile_tab.write_char_handle != 0)
+        {
+            esp_gatt_write_type_t write_type = gl_profile_tab.write_without_response ?
+                                               ESP_GATT_WRITE_TYPE_NO_RSP : ESP_GATT_WRITE_TYPE_RSP;
+            esp_err_t err = esp_ble_gattc_write_char(gl_profile_tab.gattc_if,
+                                                     gl_profile_tab.conn_id,
+                                                     gl_profile_tab.write_char_handle,
+                                                     packet_length,
+                                                     midi_data,
+                                                     write_type,
+                                                     ESP_GATT_AUTH_REQ_NONE);
+            if (err == ESP_OK || result == ESP_ERR_INVALID_STATE)
+            {
+                result = err;
+            }
+            if (err == ESP_OK)
+            {
+                packets_sent++;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+
+    ESP_LOGI(GATTC_TAG, "BLE MIDI preset Sysex: %u bytes, %u packets sent", (unsigned)length, (unsigned)packets_sent);
+    return result;
+}

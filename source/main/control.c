@@ -1500,7 +1500,7 @@ void control_update_footswitch_leds(void)
 *****************************************************************************/
 uint32_t control_get_current_preset_index(void)
 {
-    return ControlData.ConfigData.PresetOrderMappingConfig.PresetOrder[ControlData.PresetIndex];
+    return ControlData.PresetIndex;
 }  
 
 /****************************************************************************

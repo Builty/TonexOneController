@@ -202,3 +202,21 @@ esp_err_t midi_serial_send_cc(uint8_t channel, uint8_t cc, uint8_t value)
     return written == sizeof(message) ? ESP_OK : ESP_FAIL;
 #endif
 }
+
+esp_err_t midi_serial_send_sysex(const uint8_t* data, uint16_t length)
+{
+#if CONFIG_TONEX_CONTROLLER_MIDI_NOT_SUPPORTED
+    (void)data;
+    (void)length;
+    return ESP_ERR_NOT_SUPPORTED;
+#else
+    if (!midi_serial_ready || UART_TX_PIN == -1 || data == NULL || length == 0 ||
+        !control_get_config_item_int(CONFIG_ITEM_MIDI_ENABLE))
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    int written = uart_write_bytes(UART_PORT_NUM, (const char*)data, length);
+    return written == length ? ESP_OK : ESP_FAIL;
+#endif
+}

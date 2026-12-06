@@ -284,3 +284,55 @@ esp_err_t usb_midi_device_send_cc(uint8_t channel, uint8_t cc, uint8_t value)
     xSemaphoreGive(midi_dev_mutex);
     return err;
 }
+
+esp_err_t usb_midi_device_send_sysex(const uint8_t* data, uint16_t length)
+{
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+
+    if (midi_dev_mutex == NULL || xSemaphoreTake(midi_dev_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (midi_dev == NULL || data == NULL || length == 0)
+    {
+        xSemaphoreGive(midi_dev_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    for (uint16_t offset = 0; offset < length;)
+    {
+        uint8_t packet[4] = {0};
+        uint8_t bytes_left = (uint8_t)(length - offset);
+        uint8_t packet_bytes = bytes_left >= 3 ? 3 : bytes_left;
+
+        if (packet_bytes == 3)
+        {
+            packet[0] = (offset + 3 >= length) ? 0x07 : 0x04;
+        }
+        else
+        {
+            packet[0] = (uint8_t)(0x04 + packet_bytes);
+        }
+
+        packet[1] = data[offset++];
+        if (packet_bytes >= 2)
+        {
+            packet[2] = data[offset++];
+        }
+        if (packet_bytes >= 3)
+        {
+            packet[3] = data[offset++];
+        }
+
+        err = midi_host_data_tx_blocking(midi_dev, packet, sizeof(packet), 20);
+        if (err != ESP_OK)
+        {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+
+    xSemaphoreGive(midi_dev_mutex);
+    return err;
+}

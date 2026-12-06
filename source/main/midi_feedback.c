@@ -69,6 +69,75 @@ static portMUX_TYPE pending_mux = portMUX_INITIALIZER_UNLOCKED;
 static midi_feedback_pending_t pending_parameters[MIDI_FEEDBACK_PENDING_COUNT];
 static uint32_t pending_sequence;
 
+static void midi_feedback_send_preset_sysex(void)
+{
+    uint8_t sysex[96];
+    char preset_name[MAX_PRESET_NAME_LENGTH];
+    uint32_t preset_index = control_get_current_preset_index();
+    uint32_t preset_color = 0x00FF00;
+    uint8_t name_length;
+    uint16_t sysex_length = 0;
+
+    preset_name[0] = '\0';
+    control_get_current_preset_name(preset_name);
+    name_length = (uint8_t)strnlen(preset_name, MAX_PRESET_NAME_LENGTH - 1);
+    if (name_length > 32)
+    {
+        name_length = 32;
+    }
+
+    if ((usb_get_connected_modeller_type() == AMP_MODELLER_TONEX ||
+         usb_get_connected_modeller_type() == AMP_MODELLER_TONEX_ONE ||
+         usb_get_connected_modeller_type() == AMP_MODELLER_TONEX_ONE_PLUS ||
+         usb_get_connected_modeller_type() == AMP_MODELLER_TONEX_PLUG) &&
+        tonex_params_colors_get_color((uint16_t)preset_index, &preset_color) != ESP_OK)
+    {
+        preset_color = 0x00FF00;
+    }
+
+    sysex[sysex_length++] = 0xF0;
+    sysex[sysex_length++] = 0x7D;
+    sysex[sysex_length++] = 'T';
+    sysex[sysex_length++] = 'O';
+    sysex[sysex_length++] = 'N';
+    sysex[sysex_length++] = 'E';
+    sysex[sysex_length++] = 'X';
+    sysex[sysex_length++] = 'P';
+    sysex[sysex_length++] = 0x01;
+    sysex[sysex_length++] = (uint8_t)(preset_index & 0x7F);
+    sysex[sysex_length++] = (uint8_t)((preset_index >> 7) & 0x7F);
+    sysex[sysex_length++] = name_length;
+
+    for (uint8_t i = 0; i < name_length; i++)
+    {
+        sysex[sysex_length++] = (uint8_t)preset_name[i] & 0x7F;
+    }
+
+    uint8_t red = (uint8_t)((preset_color >> 16) & 0xFF);
+    uint8_t green = (uint8_t)((preset_color >> 8) & 0xFF);
+    uint8_t blue = (uint8_t)(preset_color & 0xFF);
+    sysex[sysex_length++] = (uint8_t)(red >> 7);
+    sysex[sysex_length++] = (uint8_t)(red & 0x7F);
+    sysex[sysex_length++] = (uint8_t)(green >> 7);
+    sysex[sysex_length++] = (uint8_t)(green & 0x7F);
+    sysex[sysex_length++] = (uint8_t)(blue >> 7);
+    sysex[sysex_length++] = (uint8_t)(blue & 0x7F);
+    sysex[sysex_length++] = 0xF7;
+
+    if (midi_serial_send_sysex(sysex, sysex_length) != ESP_OK)
+    {
+        ESP_LOGV(TAG, "Wired MIDI preset Sysex send unavailable");
+    }
+    if (usb_midi_device_send_sysex(sysex, sysex_length) != ESP_OK)
+    {
+        ESP_LOGV(TAG, "USB MIDI preset Sysex send unavailable");
+    }
+    if (midi_control_send_sysex(sysex, sysex_length, MIDI_FEEDBACK_SOURCE_MODELLER) != ESP_OK)
+    {
+        ESP_LOGV(TAG, "BLE MIDI preset Sysex send unavailable");
+    }
+}
+
 static uint8_t midi_feedback_is_valeton(void)
 {
     return usb_get_connected_modeller_type() == AMP_MODELLER_VALETON_GP5;
@@ -229,6 +298,10 @@ static void midi_feedback_send_snapshot(void)
     {
         return;
     }
+
+    vTaskDelay(pdMS_TO_TICKS(20));
+    midi_feedback_send_preset_sysex();
+    vTaskDelay(pdMS_TO_TICKS(MIDI_FEEDBACK_SEND_INTERVAL_MS));
 
     for (uint16_t cc = 0; cc < 128; cc++)
     {

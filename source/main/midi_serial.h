@@ -26,6 +26,7 @@ extern "C" {
 
 void midi_serial_init(void);
 esp_err_t midi_serial_send_cc(uint8_t channel, uint8_t cc, uint8_t value);
+esp_err_t midi_serial_send_sysex(const uint8_t* data, uint16_t length);
 
 #ifdef __cplusplus
 } /*extern "C"*/
