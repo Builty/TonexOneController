@@ -19,12 +19,17 @@ limitations under the License.
 #ifndef _MIDI_H
 #define _MIDI_H
 
+#include "esp_err.h"
+#include "midi_feedback.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 void midi_init(void);
 void midi_delete_bluetooth_bonds(void);
+esp_err_t midi_control_send_cc(uint8_t channel, uint8_t cc, uint8_t value, midi_feedback_source_t source);
+esp_err_t midi_control_send_sysex(const uint8_t* data, uint16_t length, midi_feedback_source_t source);
 
 #ifdef __cplusplus
 } /*extern "C"*/

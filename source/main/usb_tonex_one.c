@@ -61,6 +61,7 @@ limitations under the License.
 #include "display.h"
 #include "wifi_config.h"
 #include "tonex_params.h"
+#include "midi_feedback.h"
 
 static const char *TAG = "app_TonexOne";
 
@@ -915,14 +916,21 @@ static TonexStatus usb_tonex_one_parse_param_changed(uint8_t* unframed, uint16_t
     float value;
     float scaled_value;
     tModellerParameter* param_ptr = NULL;
-    uint8_t param_start_marker[] = { 0xB9, 0x04, 0x03 };
+    uint8_t param_start_marker_global[] = { 0xB9, 0x04, 0x03 };
+    uint8_t param_start_marker_param[] = { 0xB9, 0x04, 0x02 };
+    uint8_t is_global = 1;
     
     // try to locate the start of the parameter index
-    uint8_t* temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker, sizeof(param_start_marker));
+    uint8_t* temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker_global, sizeof(param_start_marker_global));
+    if (temp_ptr == NULL)
+    {
+        is_global = 0;
+        temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker_param, sizeof(param_start_marker_param));
+    }
     if (temp_ptr != NULL)
     {
         // skip the start marker
-        temp_ptr += sizeof(param_start_marker);
+        temp_ptr += sizeof(param_start_marker_global);
         
         // next 2 bytes are the param index
         param_index = *temp_ptr++;
@@ -938,7 +946,7 @@ static TonexStatus usb_tonex_one_parse_param_changed(uint8_t* unframed, uint16_t
             // get the value
             memcpy((void*)&value, (void*)temp_ptr, sizeof(float));
 
-            if (param_index == 0x00)
+            if (is_global && param_index == 0x00)
             {
                 // global volume
                 // Big Tonex uses values -40 to +3, and One uses values from 0 to 10.
@@ -951,22 +959,32 @@ static TonexStatus usb_tonex_one_parse_param_changed(uint8_t* unframed, uint16_t
                     param_ptr[TONEX_GLOBAL_MASTER_VOLUME].Value = scaled_value;
 
                     tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(TONEX_GLOBAL_MASTER_VOLUME, scaled_value);
                 }
 
                 ESP_LOGI(TAG, "Got global volume: raw:%3.2f  scaled:%3.2f", value, scaled_value);
+            }
+            else if (!is_global && param_index < TONEX_PARAM_LAST)
+            {
+                if (tonex_params_get_locked_access(&param_ptr) == ESP_OK)
+                {
+                    param_ptr[param_index].Value = value;
+                    tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(param_index, value);
+                }
             }
         }
     }
 
     // check for preset tempo b9 04 01 
-    param_start_marker[2] = 0x01;
+    param_start_marker_global[2] = 0x01;
     
     // try to locate the start of the parameter index
-    temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker, sizeof(param_start_marker));
+    temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker_global, sizeof(param_start_marker_global));
     if (temp_ptr != NULL)
     {       
         // skip the start marker
-        temp_ptr += sizeof(param_start_marker);
+        temp_ptr += sizeof(param_start_marker_global);
         
         // next 2 bytes are the param index
         param_index = ((*temp_ptr) << 8) | (*(temp_ptr + 1));
@@ -993,6 +1011,7 @@ static TonexStatus usb_tonex_one_parse_param_changed(uint8_t* unframed, uint16_t
                     param_ptr[TONEX_GLOBAL_BPM].Value = value;
 
                     tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(TONEX_GLOBAL_BPM, value);
                 }
 
                 ESP_LOGI(TAG, "Got preset tempo: %3.2f", value);

@@ -43,8 +43,10 @@ limitations under the License.
 #include "wifi_config.h"
 #include "task_priorities.h"
 #include "tonex_params.h"
+#include "SX1509.h"
 #include "valeton_params.h"
 #include "midi_helper.h"
+#include "midi_feedback.h"
 #include "leds.h"
 
 #define CTRL_TASK_STACK_SIZE                (3 * 1024)
@@ -59,6 +61,7 @@ limitations under the License.
 #define NVS_USERDATA_PRESET_ORDER_CONF      "porderconf"
 #define NVS_USERDATA_PC_MAP_CONF            "pcmapconf"
 #define NVS_USERDATA_LCD_PANEL_CONF         "lcdpanel"
+#define NVS_USERDATA_SX1509_ADDRESS         "sx1509addr"
 
 #define MAX_TEXT_LENGTH                     128
 #define MAX_BT_CUSTOM_NAME                  25    
@@ -175,7 +178,8 @@ typedef struct __attribute__ ((packed))
     // serial Midi flags
     uint8_t MidiSerialEnable: 1;
     uint8_t EnableBTmidiCC: 1;
-    uint8_t MidiSpares: 6;
+    uint8_t MidiFeedbackEnable: 1;
+    uint8_t MidiSpares: 5;
 
     uint8_t MidiChannel;
 } tSMidiConfig;
@@ -249,6 +253,7 @@ typedef struct
     tSkinConfig SkinConfig;
     tPCMapConfig PCMapConfig;
     tLCDPanelConfig LCDPanelConfig;
+    uint8_t SX1509Address;
 } tConfigData;
 
 typedef struct
@@ -588,6 +593,12 @@ static uint8_t process_control_command(tControlMessage* message)
                 {
                     ESP_LOGI(TAG, "Config set BT Midi CC enable %d", (int)message->Value);
                     ControlData.ConfigData.MidiConfig.EnableBTmidiCC = (uint8_t)message->Value;
+                } break;
+
+                case CONFIG_ITEM_MIDI_FEEDBACK_ENABLE:
+                {
+                    ESP_LOGI(TAG, "Config set MIDI feedback enable %d", (int)message->Value);
+                    ControlData.ConfigData.MidiConfig.MidiFeedbackEnable = (uint8_t)message->Value;
                 } break;
 
                 case CONFIG_ITEM_WIFI_MODE:
@@ -931,6 +942,22 @@ static uint8_t process_control_command(tControlMessage* message)
                     ESP_LOGI(TAG, "Config set LCD porch %d", (int)message->Value);
                     ControlData.ConfigData.LCDPanelConfig.Porch = (uint16_t)message->Value;
                 } break;
+
+                case CONFIG_ITEM_SX1509_ADDRESS:
+                {
+#if TONEX_CONTROLLER_CONFIGURABLE_SX1509_ADDRESS
+                    if (SX1509_IsAddressValid(message->Value))
+                    {
+                        ControlData.ConfigData.SX1509Address = (uint8_t)message->Value;
+                    }
+                    else
+                    {
+                        ESP_LOGW(TAG, "Ignoring invalid SX1509 I2C address 0x%02X", (unsigned int)message->Value);
+                    }
+#else
+                    ESP_LOGW(TAG, "Ignoring SX1509 address setting on this hardware platform");
+#endif
+                } break;
             }
         } break;
 
@@ -1237,6 +1264,11 @@ void control_sync_preset_details(uint16_t index, char* name)
 
     ESP_LOGI(TAG, "control_sync_preset_details index: %d, name: %s", (int)index, name);
 
+    if (ControlData.SyncComplete && ControlData.PresetIndex != index)
+    {
+        control_reset_sync_complete();
+    }
+
     message.Event = EVENT_SET_PRESET_DETAILS;
     message.Value = index;
 
@@ -1468,8 +1500,20 @@ void control_update_footswitch_leds(void)
 *****************************************************************************/
 uint32_t control_get_current_preset_index(void)
 {
-    return ControlData.ConfigData.PresetOrderMappingConfig.PresetOrder[ControlData.PresetIndex];
+    return ControlData.PresetIndex;
 }  
+
+/****************************************************************************
+* NAME:
+* DESCRIPTION:
+* PARAMETERS:
+* RETURN:
+* NOTES:
+*****************************************************************************/
+uint32_t control_get_current_preset_order_index(void)
+{
+    return ControlData.PresetIndex;
+}
 
 /****************************************************************************
 * NAME:        
@@ -1612,6 +1656,11 @@ uint32_t control_get_config_item_int(uint32_t item)
         case CONFIG_ITEM_ENABLE_BT_MIDI_CC:
         {
             value = ControlData.ConfigData.MidiConfig.EnableBTmidiCC;
+        } break;
+
+        case CONFIG_ITEM_MIDI_FEEDBACK_ENABLE:
+        {
+            value = ControlData.ConfigData.MidiConfig.MidiFeedbackEnable;
         } break;
 
         case CONFIG_ITEM_WIFI_MODE:
@@ -1899,6 +1948,11 @@ uint32_t control_get_config_item_int(uint32_t item)
             value = (uint32_t)ControlData.ConfigData.LCDPanelConfig.Porch;
         } break;
 
+        case CONFIG_ITEM_SX1509_ADDRESS:
+        {
+            value = ControlData.ConfigData.SX1509Address;
+        } break;
+
         default:
         {
             ESP_LOGE(TAG, "Unknown/Invalid int parameter item %d", (int)item);            
@@ -2057,7 +2111,17 @@ void control_set_skin_previous(void)
 *****************************************************************************/
 void control_set_sync_complete(void)
 {
-    ControlData.SyncComplete = 1;
+    if (!ControlData.SyncComplete)
+    {
+        ControlData.SyncComplete = 1;
+        midi_feedback_request_snapshot();
+    }
+}
+
+void control_reset_sync_complete(void)
+{
+    ControlData.SyncComplete = 0;
+    midi_feedback_clear_pending_sources();
 }
 
 /****************************************************************************
@@ -2358,6 +2422,9 @@ static uint8_t SaveUserData(void)
     SaveUserConfigItem((void*)&ControlData.ConfigData.SkinConfig, sizeof(ControlData.ConfigData.SkinConfig), NVS_USERDATA_SKIN_CONF);
     SaveUserConfigItem((void*)&ControlData.ConfigData.PCMapConfig.PCMap, sizeof(ControlData.ConfigData.PCMapConfig.PCMap), NVS_USERDATA_PC_MAP_CONF);
     SaveUserConfigItem((void*)&ControlData.ConfigData.LCDPanelConfig, sizeof(ControlData.ConfigData.LCDPanelConfig), NVS_USERDATA_LCD_PANEL_CONF);
+#if TONEX_CONTROLLER_CONFIGURABLE_SX1509_ADDRESS
+    SaveUserConfigItem((void*)&ControlData.ConfigData.SX1509Address, sizeof(ControlData.ConfigData.SX1509Address), NVS_USERDATA_SX1509_ADDRESS);
+#endif
     
     return 1;
 }
@@ -2428,6 +2495,22 @@ static uint8_t LoadUserData(void)
     {
         SaveUserConfigItem((void*)&ControlData.ConfigData.LCDPanelConfig, sizeof(ControlData.ConfigData.LCDPanelConfig), NVS_USERDATA_LCD_PANEL_CONF);
     }
+
+#if TONEX_CONTROLLER_CONFIGURABLE_SX1509_ADDRESS
+    if (LoadUserConfigItem((void*)&ControlData.ConfigData.SX1509Address, sizeof(ControlData.ConfigData.SX1509Address), NVS_USERDATA_SX1509_ADDRESS) != ESP_OK)
+    {
+        SaveUserConfigItem((void*)&ControlData.ConfigData.SX1509Address, sizeof(ControlData.ConfigData.SX1509Address), NVS_USERDATA_SX1509_ADDRESS);
+    }
+
+    if (!SX1509_IsAddressValid(ControlData.ConfigData.SX1509Address))
+    {
+        ESP_LOGW(TAG, "Config SX1509 I2C address invalid");
+        ControlData.ConfigData.SX1509Address = SX1509_ADDRESS_DEFAULT;
+        SaveUserConfigItem((void*)&ControlData.ConfigData.SX1509Address, sizeof(ControlData.ConfigData.SX1509Address), NVS_USERDATA_SX1509_ADDRESS);
+    }
+#else
+    ControlData.ConfigData.SX1509Address = SX1509_ADDRESS_DEFAULT;
+#endif
 
     
     // perform sanity check on values
@@ -3015,6 +3098,7 @@ void control_set_default_config(void)
     ControlData.ConfigData.MidiConfig.MidiChannel = 1;
     ControlData.ConfigData.FootSwitchConfig.FootswitchMode = FOOTSWITCH_LAYOUT_1X2;
     ControlData.ConfigData.MidiConfig.EnableBTmidiCC = 0;
+    ControlData.ConfigData.MidiConfig.MidiFeedbackEnable = 0;
     memset((void*)ControlData.ConfigData.BTConfig.BTClientCustomName, 0, sizeof(ControlData.ConfigData.BTConfig.BTClientCustomName));
     strcpy(ControlData.ConfigData.BTConfig.BTPeripheralName, "TnxBT");   
     ControlData.ConfigData.WiFiConfig.WiFiMode = WIFI_MODE_ACCESS_POINT_TIMED;
@@ -3062,6 +3146,7 @@ void control_set_default_config(void)
 
     ControlData.ConfigData.LCDPanelConfig.PixelClock = LCD_PANEL_CONFIG_PIXEL_CLOCK_DEFAULT;
     ControlData.ConfigData.LCDPanelConfig.Porch = LCD_PANEL_CONFIG_PORCH_DEFAULT;
+    ControlData.ConfigData.SX1509Address = SX1509_ADDRESS_DEFAULT;
 }
 
 /****************************************************************************

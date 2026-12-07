@@ -1402,6 +1402,12 @@
                         <label class="form-check-label" for="midienabled">Wired Midi</label>
                         </div> 
                     </div>
+                    <div class="container">
+                        <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" value="on" id="midifeedback">
+                        <label class="form-check-label" for="midifeedback">MIDI Feedback</label>
+                        </div>
+                    </div>
                     <br>
                     <div class="container">
                         <label class="form-check-label" for="midichannel">Midi Channel</label>
@@ -1629,6 +1635,17 @@
             <div class="col py-3 text-white">
             <h5 class="selected_text">External Expander Footswitches</h5>
                 <p class="lead">     
+                    <div class="container" id="sx1509_address_setting" hidden>
+                        <label class="form-check-label" for="sx1509_addr">SX1509 I2C Address (7-bit)</label>
+                        <select class="form-select select_style" id="sx1509_addr">
+                            <option value="62">0x3E</option>
+                            <option value="63">0x3F</option>
+                            <option value="112">0x70</option>
+                            <option value="113" selected>0x71 (default)</option>
+                        </select>
+                        <small class="form-text text-white-50">Set the SX1509 address jumpers to match this value.</small>
+                    </div>
+                    <br>
                     <div class="container">
                         <label class="form-check-label" for="extfslay">Preset Switch Layout</label>
                         <select class="form-select select_style" id="extfslay" onchange="updatePresetOrderBanks()">
@@ -1650,6 +1667,9 @@
                             <option value="14" class="style6">2x6B</option>     
                             <option value="15" class="style6">1x4 Binary</option>     
                         </select>                           
+                    </div>
+                    <div class="container">
+                        <small class="form-text text-white-50">MIDI footswitch: send CC 105. Values 0/1 = bank down/up; 2-13 = preset slots 1-12; 14/15 = preset down/up; 16-23 = FX1-FX8. Uses this layout; configure each FX switch to enable its MIDI action.</small>
                     </div>
                     <br> 
                     <br> 

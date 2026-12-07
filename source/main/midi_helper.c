@@ -39,11 +39,14 @@ limitations under the License.
 #include "tonex_params.h"
 #include "valeton_params.h"
 #include "midi_helper.h"
+#include "midi_feedback.h"
 #include "midi_helper_tonex.h"
 #include "midi_helper_valeton.h"
 #include "display.h"
+#include "footswitches.h"
 
 static const char *TAG = "app_midi_helper";
+#define MIDI_FOOTSWITCH_CC 105
 
 /****************************************************************************
 * NAME:        
@@ -118,7 +121,7 @@ float midi_helper_boolean_midi_to_float(uint8_t midi_value)
 * RETURN:      
 * NOTES:       
 *****************************************************************************/
-esp_err_t midi_helper_adjust_param_via_midi(uint8_t change_num, uint8_t midi_value)
+esp_err_t midi_helper_adjust_param_via_midi(uint8_t change_num, uint8_t midi_value, midi_feedback_source_t source)
 {
     switch (usb_get_connected_modeller_type())
     {
@@ -128,12 +131,12 @@ esp_err_t midi_helper_adjust_param_via_midi(uint8_t change_num, uint8_t midi_val
         case AMP_MODELLER_TONEX_PLUG:
         default:
         {
-            return midi_helper_tonex_adjust_param_via_midi(change_num, midi_value);
+            return midi_helper_tonex_adjust_param_via_midi(change_num, midi_value, source);
         } break;
 
         case AMP_MODELLER_VALETON_GP5:
         {
-            return midi_helper_valeton_adjust_param_via_midi(change_num, midi_value);
+            return midi_helper_valeton_adjust_param_via_midi(change_num, midi_value, source);
         } break;
     }
 }
@@ -172,7 +175,7 @@ uint16_t midi_helper_get_param_for_change_num(uint8_t change_num, uint8_t midi_v
 * RETURN:      
 * NOTES:       
 *****************************************************************************/
-uint8_t midi_helper_process_incoming_data(uint8_t* data, uint8_t length, uint8_t midi_channel, uint8_t enable_CC)
+uint8_t midi_helper_process_incoming_data(uint8_t* data, uint8_t length, uint8_t midi_channel, uint8_t enable_CC, midi_feedback_source_t source)
 {
     uint8_t bytes_processed = 0;
     uint8_t command;
@@ -263,7 +266,14 @@ uint8_t midi_helper_process_incoming_data(uint8_t* data, uint8_t length, uint8_t
 
                 if (enable_CC && (channel == midi_channel)) 
                 {
-                    midi_helper_adjust_param_via_midi(change_num, value);
+                    if (change_num == MIDI_FOOTSWITCH_CC)
+                    {
+                        footswitch_handle_midi_cc(value, source);
+                    }
+                    else
+                    {
+                        midi_helper_adjust_param_via_midi(change_num, value, source);
+                    }
                 }
 
                 // control change messages can be multiple appended together, 2 bytes each.
@@ -283,7 +293,14 @@ uint8_t midi_helper_process_incoming_data(uint8_t* data, uint8_t length, uint8_t
 
                         if (enable_CC && (channel == midi_channel)) 
                         {
-                            midi_helper_adjust_param_via_midi(change_num, value);
+                            if (change_num == MIDI_FOOTSWITCH_CC)
+                            {
+                                footswitch_handle_midi_cc(value, source);
+                            }
+                            else
+                            {
+                                midi_helper_adjust_param_via_midi(change_num, value, source);
+                            }
                         }
                     }
                 }
