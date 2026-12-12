@@ -280,9 +280,7 @@ static const char *TAG = "app_control";
 static QueueHandle_t control_input_queue;
 static tControlData ControlData;
 
-#if CONFIG_TONEX_CONTROLLER_HAS_DISPLAY
 static uint8_t PresetIndexForOrderValue(uint8_t value);
-#endif
 static uint8_t SaveUserData(void);
 static uint8_t LoadUserData(void);
 static uint8_t SavePresetUserText(uint16_t preset_index, char* text);
@@ -1512,7 +1510,11 @@ uint32_t control_get_current_preset_index(void)
 *****************************************************************************/
 uint32_t control_get_current_preset_order_index(void)
 {
-    return ControlData.PresetIndex;
+    uint8_t order_index =
+        PresetIndexForOrderValue((uint8_t)ControlData.PresetIndex);
+    return order_index == (uint8_t)-1
+        ? ControlData.PresetIndex
+        : order_index;
 }
 
 /****************************************************************************
@@ -2136,7 +2138,6 @@ uint8_t control_get_sync_complete(void)
     return ControlData.SyncComplete;
 }
 
-#if CONFIG_TONEX_CONTROLLER_HAS_DISPLAY
 /****************************************************************************
 * NAME:        
 * DESCRIPTION: 
@@ -2155,7 +2156,6 @@ static uint8_t PresetIndexForOrderValue(uint8_t value)
     }
     return -1;
 }
-#endif
 
 /****************************************************************************
 * NAME:        

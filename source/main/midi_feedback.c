@@ -74,6 +74,7 @@ static void midi_feedback_send_preset_sysex(void)
     uint8_t sysex[96];
     char preset_name[MAX_PRESET_NAME_LENGTH];
     uint32_t preset_index = control_get_current_preset_index();
+    uint32_t preset_order_index = control_get_current_preset_order_index();
     uint32_t preset_color = 0x00FF00;
     uint8_t name_length;
     uint16_t sysex_length = 0;
@@ -104,8 +105,8 @@ static void midi_feedback_send_preset_sysex(void)
     sysex[sysex_length++] = 'X';
     sysex[sysex_length++] = 'P';
     sysex[sysex_length++] = 0x01;
-    sysex[sysex_length++] = (uint8_t)(preset_index & 0x7F);
-    sysex[sysex_length++] = (uint8_t)((preset_index >> 7) & 0x7F);
+    sysex[sysex_length++] = (uint8_t)(preset_order_index & 0x7F);
+    sysex[sysex_length++] = (uint8_t)((preset_order_index >> 7) & 0x7F);
     sysex[sysex_length++] = name_length;
 
     for (uint8_t i = 0; i < name_length; i++)
