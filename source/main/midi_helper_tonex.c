@@ -87,7 +87,7 @@ static uint8_t midi_helper_tonex_boolean_midi_toggle(uint16_t param, uint8_t mid
 * RETURN:      
 * NOTES:       
 *****************************************************************************/
-esp_err_t midi_helper_tonex_adjust_param_via_midi(uint8_t change_num, uint8_t midi_value)
+esp_err_t midi_helper_tonex_adjust_param_via_midi(uint8_t change_num, uint8_t midi_value, midi_feedback_source_t source)
 {
     uint16_t param;
     float value;
@@ -1283,7 +1283,7 @@ esp_err_t midi_helper_tonex_adjust_param_via_midi(uint8_t change_num, uint8_t mi
     }
 
     // modify the parameter
-    usb_modify_parameter(param, value);
+    usb_modify_parameter_from_source(param, value, source);
 
     return ESP_OK;
 }

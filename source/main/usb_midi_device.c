@@ -47,6 +47,7 @@ static const char *TAG = "app_midi_device";
 static midi_dev_hdl_t midi_dev;
 static QueueHandle_t input_queue;
 static uint8_t midi_serial_channel = 0;
+static SemaphoreHandle_t midi_dev_mutex;
 
 static const uint8_t k_cin_midi_len[16] = {
     0, /* 0x0 misc / reserved */
@@ -154,7 +155,7 @@ static bool usb_midi_device_handle_rx(const uint8_t* data, size_t data_len, void
 
     if (midi_len > 0)
     {
-        midi_helper_process_incoming_data(midi_buffer, midi_len, midi_serial_channel, 1);            
+        midi_helper_process_incoming_data(midi_buffer, midi_len, midi_serial_channel, 1, MIDI_FEEDBACK_SOURCE_USB);
     }
 
     return true;
@@ -181,6 +182,16 @@ void usb_midi_device_handle(class_driver_t* driver_obj)
 *****************************************************************************/
 void usb_midi_device_init(class_driver_t* driver_obj, uint16_t vendor_id, uint16_t product_id, uint16_t interface_index, QueueHandle_t comms_queue)
 {
+    if (midi_dev_mutex == NULL)
+    {
+        midi_dev_mutex = xSemaphoreCreateMutex();
+        if (midi_dev_mutex == NULL)
+        {
+            ESP_LOGE(TAG, "Unable to create USB MIDI mutex");
+            return;
+        }
+    }
+
     // save the queue handle
     input_queue = comms_queue;
     
@@ -205,6 +216,7 @@ void usb_midi_device_init(class_driver_t* driver_obj, uint16_t vendor_id, uint16
     // open it
     if (midi_host_open(vendor_id, product_id, interface_index, &dev_config, &midi_dev) != ESP_OK)
     {
+        midi_dev = NULL;
         ESP_LOGE(TAG, "midi_host_open failed");
         DEBUG_LOG_USB("USB Midi open failed");
     }
@@ -230,8 +242,97 @@ void usb_midi_device_init(class_driver_t* driver_obj, uint16_t vendor_id, uint16
 *****************************************************************************/
 void usb_midi_device_deinit(void)
 {
-    midi_host_close(midi_dev);
+    if (midi_dev_mutex != NULL)
+    {
+        xSemaphoreTake(midi_dev_mutex, portMAX_DELAY);
+    }
+    if (midi_dev != NULL)
+    {
+        midi_host_close(midi_dev);
+    }
     vTaskDelay(200);
     midi_dev = NULL;
+    if (midi_dev_mutex != NULL)
+    {
+        xSemaphoreGive(midi_dev_mutex);
+    }
     DEBUG_LOG_USB("USB Midi closed");
+}
+
+esp_err_t usb_midi_device_send_cc(uint8_t channel, uint8_t cc, uint8_t value)
+{
+    uint8_t packet[4] = {
+        0x0B,
+        (uint8_t)(0xB0 | (channel & 0x0F)),
+        (uint8_t)(cc & 0x7F),
+        (uint8_t)(value & 0x7F)
+    };
+    esp_err_t err;
+
+    if (midi_dev_mutex == NULL || xSemaphoreTake(midi_dev_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (midi_dev == NULL)
+    {
+        xSemaphoreGive(midi_dev_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    err = midi_host_data_tx_blocking(midi_dev, packet, sizeof(packet), 20);
+    xSemaphoreGive(midi_dev_mutex);
+    return err;
+}
+
+esp_err_t usb_midi_device_send_sysex(const uint8_t* data, uint16_t length)
+{
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+
+    if (midi_dev_mutex == NULL || xSemaphoreTake(midi_dev_mutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (midi_dev == NULL || data == NULL || length == 0)
+    {
+        xSemaphoreGive(midi_dev_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    for (uint16_t offset = 0; offset < length;)
+    {
+        uint8_t packet[4] = {0};
+        uint8_t bytes_left = (uint8_t)(length - offset);
+        uint8_t packet_bytes = bytes_left >= 3 ? 3 : bytes_left;
+
+        if (packet_bytes == 3)
+        {
+            packet[0] = (offset + 3 >= length) ? 0x07 : 0x04;
+        }
+        else
+        {
+            packet[0] = (uint8_t)(0x04 + packet_bytes);
+        }
+
+        packet[1] = data[offset++];
+        if (packet_bytes >= 2)
+        {
+            packet[2] = data[offset++];
+        }
+        if (packet_bytes >= 3)
+        {
+            packet[3] = data[offset++];
+        }
+
+        err = midi_host_data_tx_blocking(midi_dev, packet, sizeof(packet), 20);
+        if (err != ESP_OK)
+        {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+
+    xSemaphoreGive(midi_dev_mutex);
+    return err;
 }

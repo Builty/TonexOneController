@@ -3726,6 +3726,7 @@ function processReturnCmd(data) {
             configureParamSwitch("looparound", data['LOOP_AROUND']);
             configureParamSwitch("midienabled", data['S_MIDI_EN']);
             configureParamSelect("midichannel", data['S_MIDI_CH']);                    
+            configureParamSwitch("midifeedback", data['MIDI_FEEDBACK']);
             configureParamSwitch("btmidicc", data['BT_MIDI_CC']);
             configureParamSelect("wifimode", data['WIFI_MODE']);                    
             configureParamSelect("wifitxpower", data['WIFI_POWER']);                
@@ -3739,6 +3740,8 @@ function processReturnCmd(data) {
             configureParamSwitch("disablebpm", data['DISABLE_BPM']);
             
             configureParamSelect("extfslay", data['EXTFS_PS_LAYOUT']);
+            configureParamSelect("sx1509_addr", data['SX1509_ADDR']);
+            document.getElementById("sx1509_address_setting").hidden = !data['SX1509_ADDR_SUPPORTED'];
                                 
             configureParamSelect("extfx1sw", data['EXTFS_ES1_SW']);
             setParamValue("extfx1cc", data['EXTFS_ES1_CC']);
@@ -4008,6 +4011,8 @@ function saveSettings() {
 
         var midienabled = document.getElementById("midienabled").checked;
         var midienableden = midienabled ? 1 : 0;
+        var midifeedback = document.getElementById("midifeedback").checked;
+        var midifeedbacken = midifeedback ? 1 : 0;
         
         var midichannel = document.getElementById("midichannel").value;
         var footmode = document.getElementById("intfslay").value;
@@ -4025,6 +4030,7 @@ function saveSettings() {
         var disablebpm = disablebpmchk ? 1 : 0;
 
         var extfslay = document.getElementById("extfslay").value;  
+        var sx1509_addr = document.getElementById("sx1509_addr").value;
 
         var extfx1sw = document.getElementById("extfx1sw").value;  
         var extfx1cc = document.getElementById("extfx1cc").value;  
@@ -4101,6 +4107,7 @@ function saveSettings() {
                 "LOOP_AROUND": looparounden,
                 "S_MIDI_EN": midienableden,
                 "S_MIDI_CH": parseInt(midichannel),
+                "MIDI_FEEDBACK": midifeedbacken,
                 "FOOTSW_MODE": parseInt(footmode),
                 "BT_MIDI_CC": btmidiccen,
                 "SCREEN_ROT": parseInt(screenrot),
@@ -4108,6 +4115,7 @@ function saveSettings() {
                 "HIGH_TCH_SNS": parseInt(hitchsense),
                 "DISABLE_BPM": parseInt(disablebpm),                
                 "EXTFS_PS_LAYOUT": parseInt(extfslay),                        
+                "SX1509_ADDR": parseInt(sx1509_addr),
                 "EXTFS_ES1_SW": parseInt(extfx1sw),
                 "EXTFS_ES1_CC": parseInt(extfx1cc),
                 "EXTFS_ES1_V1": parseInt(extfx1v1),

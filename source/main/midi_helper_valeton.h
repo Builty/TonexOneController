@@ -17,5 +17,5 @@ limitations under the License.
 
 #pragma once
 
-esp_err_t midi_helper_valeton_adjust_param_via_midi(uint8_t change_num, uint8_t midi_value);
+esp_err_t midi_helper_valeton_adjust_param_via_midi(uint8_t change_num, uint8_t midi_value, midi_feedback_source_t source);
 uint16_t midi_helper_valeton_get_param_for_change_num(uint8_t change_num, uint8_t midi_value_1, uint8_t midi_value_2);

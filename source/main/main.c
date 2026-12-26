@@ -64,6 +64,7 @@ limitations under the License.
 #include "CH422G.h"
 #include "LP5562.h"
 #include "midi_serial.h"
+#include "midi_feedback.h"
 #include "wifi_config.h"
 #include "leds.h"
 #include "tonex_params.h"
@@ -266,6 +267,7 @@ void app_main(void)
     // init control task
     ESP_LOGI(TAG, "Init Control");
     control_init();
+    midi_feedback_init();
 
     // init platform
     ESP_LOGI(TAG, "Init Platform");

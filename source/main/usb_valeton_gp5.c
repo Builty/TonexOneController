@@ -33,6 +33,7 @@ limitations under the License.
 #include "wifi_config.h"
 #include "usb_tonex_common.h"
 #include "valeton_params.h"
+#include "midi_feedback.h"
 
 //***** Valeton GP5 device *****
 //-----------------------------
@@ -166,6 +167,8 @@ static volatile tInputBufferEntry* InputBuffers;
 static uint8_t* ProcessingBuffer;
 static uint8_t* TransmitBuffer;
 static tBootFlags BootFlags;
+static uint8_t preset_snapshot_pending;
+static uint8_t last_preset_index;
 static uint32_t last_transmit_time = 0;
 
 static const EffectMapEntry_t effect_map_nr[] = {
@@ -1020,6 +1023,7 @@ static uint8_t usb_valeton_gp5_process_single_sysex(const uint8_t* buffer, uint3
             {
                 usb_valeton_gp5_request_ui_update();
             }
+
         } break;
 
         case 0x1B:
@@ -1237,6 +1241,12 @@ static uint8_t usb_valeton_gp5_process_single_sysex(const uint8_t* buffer, uint3
             {
                 usb_valeton_gp5_request_ui_update();
             }
+
+            if (preset_snapshot_pending)
+            {
+                preset_snapshot_pending = 0;
+                control_set_sync_complete();
+            }
         } break;
 
         case 0x43:
@@ -1246,6 +1256,13 @@ static uint8_t usb_valeton_gp5_process_single_sysex(const uint8_t* buffer, uint3
             uint8_t current_preset = (buffer[read_index] << 4) | buffer[read_index + 1];
 
             ESP_LOGI(TAG, "Got current preset index: %d", current_preset);
+
+            if (BootFlags.GotCurrentPreset && current_preset != last_preset_index)
+            {
+                preset_snapshot_pending = 1;
+                control_reset_sync_complete();
+            }
+            last_preset_index = current_preset;
 
             // update UI
             control_sync_preset_details(current_preset, "");
@@ -1292,7 +1309,7 @@ static uint8_t usb_valeton_gp5_process_single_sysex(const uint8_t* buffer, uint3
             uint8_t effect_block = (buffer[read_index] << 4) | buffer[read_index + 1];
             read_index += 8;
 
-            uint8_t param_index = (buffer[read_index] << 4) | buffer[read_index + 1];
+            uint8_t block_param_index = (buffer[read_index] << 4) | buffer[read_index + 1];
             read_index += 6;
 
             uint8_t value[4];
@@ -1310,31 +1327,38 @@ static uint8_t usb_valeton_gp5_process_single_sysex(const uint8_t* buffer, uint3
 
             float value_f;
             memcpy((void*)&value_f, (void*)value, sizeof(value_f));
-            ESP_LOGI(TAG, "Got 0x48 param changed. Block:%d. Param Index:%d. Value:%f", (int)effect_block, (int)param_index, value_f);
+            ESP_LOGI(TAG, "Got 0x48 param changed. Block:%d. Param Index:%d. Value:%f", (int)effect_block, (int)block_param_index, value_f);
 
             // locate the parameter and update local copy
             tModellerParameter* param_ptr = NULL;
             uint8_t block;
             uint8_t __attribute__((unused)) pedal;
             uint8_t param;
+            uint16_t changed_param = VALETON_GLOBAL_LAST;
 
             if (valeton_params_get_locked_access(&param_ptr) == ESP_OK)
             {
-                for (uint32_t param_index = 0; param_index < VALETON_PARAM_LAST; param_index++)
+                for (uint32_t table_index = 0; table_index < VALETON_PARAM_LAST; table_index++)
                 {
-                    block = param_ptr[param_index].Data1;
-                    pedal = param_ptr[param_index].Data2;
-                    param = param_ptr[param_index].Data3;
+                    block = param_ptr[table_index].Data1;
+                    pedal = param_ptr[table_index].Data2;
+                    param = param_ptr[table_index].Data3;
 
-                    if ((effect_block == block) && (param_index == param))
+                    if ((effect_block == block) && (block_param_index == param))
                     {
                         // found it, update local copy
-                        param_ptr[param_index].Value = value_f;
+                        param_ptr[table_index].Value = value_f;
+                        changed_param = table_index;
                         break;
                     }
                 }
 
                 valeton_params_release_locked_access();
+            }
+
+            if (changed_param < VALETON_PARAM_LAST)
+            {
+                midi_feedback_parameter_changed(changed_param, value_f);
             }
 
             usb_valeton_gp5_request_ui_update();
@@ -1352,6 +1376,28 @@ static uint8_t usb_valeton_gp5_process_single_sysex(const uint8_t* buffer, uint3
             uint8_t state = buffer[read_index];
 
             ESP_LOGI(TAG, "Got effect block state %d %d", effect_block, state);         
+
+            tModellerParameter* param_ptr = NULL;
+            uint16_t changed_param = VALETON_GLOBAL_LAST;
+            float state_value = state != 0 ? 1.0f : 0.0f;
+            if (valeton_params_get_locked_access(&param_ptr) == ESP_OK)
+            {
+                for (uint16_t i = 0; i < VALETON_PARAM_LAST; i++)
+                {
+                    if (param_ptr[i].Data1 == effect_block && param_ptr[i].Data2 == VALETON_BLOCK_ENABLE)
+                    {
+                        param_ptr[i].Value = state_value;
+                        changed_param = i;
+                        break;
+                    }
+                }
+                valeton_params_release_locked_access();
+            }
+            if (changed_param < VALETON_PARAM_LAST)
+            {
+                midi_feedback_parameter_changed(changed_param, state_value);
+                usb_valeton_gp5_request_ui_update();
+            }
         } break;
 
         case 0x50:
@@ -2323,6 +2369,8 @@ void usb_valeton_gp5_init(class_driver_t* driver_obj, QueueHandle_t comms_queue)
 
     memset((void*)ValetonGP5Data, 0, sizeof(tValetonGP5Data));
     memset((void*)&BootFlags, 0, sizeof(BootFlags));
+    preset_snapshot_pending = 0;
+    last_preset_index = 0;
     ValetonGP5Data->State = COMMS_STATE_IDLE;
 
     if (!midi_host_is_installed()) 

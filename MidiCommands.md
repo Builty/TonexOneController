@@ -120,6 +120,9 @@
 | Global Volume | 122 | 0-127 |
 | Select Preset | 127 | 0-19 |
 
+The controller's `TONEXP` preset snapshot SysEx reports the preset's position
+in the configured preset order in its 14-bit index field. The preset name and
+color still correspond to the modeller's underlying preset.
 
 # Midi Command list - Valeton GP5
 
