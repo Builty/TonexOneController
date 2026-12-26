@@ -1591,7 +1591,7 @@ static void __attribute__((unused)) usb_valeton_gp5_get_preset(uint8_t index)
 * RETURN:      
 * NOTES:       
 *****************************************************************************/
-static void usb_valeton_gp5_set_ctl_assignment(uint8_t block_index, uint8_t enabled)
+static void __attribute__((unused)) usb_valeton_gp5_set_ctl_assignment(uint8_t block_index, uint8_t enabled)
 {
     // Payload nibbles corresponding to "010005114d000" + effect + "0" + val
     // (the send_sysex helper adds F0, CRC, chunk headers, and F7)

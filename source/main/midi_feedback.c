@@ -69,6 +69,13 @@ static portMUX_TYPE pending_mux = portMUX_INITIALIZER_UNLOCKED;
 static midi_feedback_pending_t pending_parameters[MIDI_FEEDBACK_PENDING_COUNT];
 static uint32_t pending_sequence;
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static void midi_feedback_send_preset_sysex(void)
 {
     uint8_t sysex[96];
@@ -139,38 +146,37 @@ static void midi_feedback_send_preset_sysex(void)
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static uint8_t midi_feedback_is_valeton(void)
 {
     return usb_get_connected_modeller_type() == AMP_MODELLER_VALETON_GP5;
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static uint16_t midi_feedback_get_param_count(void)
 {
     return midi_feedback_is_valeton() ? VALETON_GLOBAL_LAST : TONEX_GLOBAL_LAST;
 }
 
-static esp_err_t midi_feedback_get_params(uint8_t is_valeton, tModellerParameter **params)
-{
-    if (is_valeton)
-    {
-        return valeton_params_get_locked_access(params);
-    }
-
-    return tonex_params_get_locked_access(params);
-}
-
-static void midi_feedback_release_params(uint8_t is_valeton)
-{
-    if (is_valeton)
-    {
-        valeton_params_release_locked_access();
-    }
-    else
-    {
-        tonex_params_release_locked_access();
-    }
-}
-
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static uint8_t midi_feedback_is_action_cc(uint8_t cc)
 {
     if (cc == 105 || cc == 127)
@@ -186,6 +192,13 @@ static uint8_t midi_feedback_is_action_cc(uint8_t cc)
     return cc == 86 || cc == 87 || cc == 120 || cc == 121;
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static void midi_feedback_send_cc(midi_feedback_source_t source, uint8_t cc, uint8_t value)
 {
     uint8_t channel = control_get_config_item_int(CONFIG_ITEM_MIDI_CHANNEL);
@@ -223,6 +236,13 @@ static void midi_feedback_send_cc(midi_feedback_source_t source, uint8_t cc, uin
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static uint8_t midi_feedback_value_to_midi(const tModellerParameter *param)
 {
     float scaled;
@@ -250,6 +270,13 @@ static uint8_t midi_feedback_value_to_midi(const tModellerParameter *param)
     return (uint8_t)(scaled + 0.5f);
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static void midi_feedback_send_parameter(midi_feedback_source_t source, uint16_t param, float value)
 {
     uint16_t param_count = midi_feedback_get_param_count();
@@ -273,11 +300,10 @@ static void midi_feedback_send_parameter(midi_feedback_source_t source, uint16_t
         if (mapped_param == param)
         {
             tModellerParameter *params = NULL;
-            uint8_t is_valeton = midi_feedback_is_valeton();
-            if (midi_feedback_get_params(is_valeton, &params) == ESP_OK)
+            if (control_get_connected_modeller_params_locked_access(&params) == ESP_OK)
             {
                 tModellerParameter parameter = params[param];
-                midi_feedback_release_params(is_valeton);
+                control_release_connected_modeller_params_locked_access();
                 parameter.Value = value;
                 midi_feedback_send_cc(source, (uint8_t)cc, midi_feedback_value_to_midi(&parameter));
             }
@@ -286,10 +312,16 @@ static void midi_feedback_send_parameter(midi_feedback_source_t source, uint16_t
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static void midi_feedback_send_snapshot(void)
 {
     uint8_t sent[MIDI_FEEDBACK_MAX_PARAMS] = {0};
-    uint8_t is_valeton = midi_feedback_is_valeton();
     uint16_t param_count = midi_feedback_get_param_count();
     uint16_t sent_count = 0;
 
@@ -320,13 +352,13 @@ static void midi_feedback_send_snapshot(void)
             continue;
         }
 
-        if (midi_feedback_get_params(is_valeton, &params) != ESP_OK)
+        if (control_get_connected_modeller_params_locked_access(&params) != ESP_OK)
         {
             ESP_LOGW(TAG, "Unable to access modeller parameters for MIDI snapshot");
             break;
         }
         parameter = params[param];
-        midi_feedback_release_params(is_valeton);
+        control_release_connected_modeller_params_locked_access();
 
         sent[param] = 1;
         midi_feedback_send_cc(MIDI_FEEDBACK_SOURCE_MODELLER, (uint8_t)cc,
@@ -345,6 +377,13 @@ static void midi_feedback_send_snapshot(void)
     ESP_LOGI(TAG, "Preset snapshot sent: %u mapped parameters", (unsigned)sent_count);
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 static void midi_feedback_task(void *arg)
 {
     midi_feedback_event_t event;
@@ -367,6 +406,13 @@ static void midi_feedback_task(void *arg)
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_init(void)
 {
     feedback_queue = xQueueCreate(MIDI_FEEDBACK_QUEUE_LENGTH, sizeof(midi_feedback_event_t));
@@ -384,6 +430,13 @@ void midi_feedback_init(void)
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_request_snapshot(void)
 {
     midi_feedback_event_t event = {
@@ -405,13 +458,19 @@ void midi_feedback_request_snapshot(void)
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_mark_parameter_source(midi_feedback_source_t source, uint16_t param, float value)
 {
     TickType_t now = xTaskGetTickCount();
     int8_t selected = -1;
     float tolerance = 0.01f;
     tModellerParameter *params = NULL;
-    uint8_t is_valeton = midi_feedback_is_valeton();
 
     if (feedback_queue == NULL || source == MIDI_FEEDBACK_SOURCE_MODELLER ||
         !control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE))
@@ -419,15 +478,14 @@ void midi_feedback_mark_parameter_source(midi_feedback_source_t source, uint16_t
         return;
     }
 
-    if (param < midi_feedback_get_param_count() &&
-        midi_feedback_get_params(is_valeton, &params) == ESP_OK)
+    if (param < midi_feedback_get_param_count() && control_get_connected_modeller_params_locked_access(&params) == ESP_OK)
     {
         if (params[param].Type != MODELLER_PARAM_TYPE_SWITCH &&
             params[param].Max > params[param].Min)
         {
             tolerance = (params[param].Max - params[param].Min) / 127.0f + 0.0001f;
         }
-        midi_feedback_release_params(is_valeton);
+        control_release_connected_modeller_params_locked_access();
     }
 
     portENTER_CRITICAL(&pending_mux);
@@ -459,6 +517,13 @@ void midi_feedback_mark_parameter_source(midi_feedback_source_t source, uint16_t
     portEXIT_CRITICAL(&pending_mux);
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_clear_parameter_source(midi_feedback_source_t source, uint16_t param, float value)
 {
     portENTER_CRITICAL(&pending_mux);
@@ -474,6 +539,13 @@ void midi_feedback_clear_parameter_source(midi_feedback_source_t source, uint16_
     portEXIT_CRITICAL(&pending_mux);
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_queue_parameter(midi_feedback_source_t source, uint16_t param, float value)
 {
     midi_feedback_event_t event = {
@@ -490,6 +562,13 @@ void midi_feedback_queue_parameter(midi_feedback_source_t source, uint16_t param
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_parameter_changed(uint16_t param, float value)
 {
     uint32_t latest_exact_sequence = 0;
@@ -533,6 +612,13 @@ void midi_feedback_parameter_changed(uint16_t param, float value)
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void midi_feedback_clear_pending_sources(void)
 {
     portENTER_CRITICAL(&pending_mux);
