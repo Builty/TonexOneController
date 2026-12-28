@@ -224,7 +224,7 @@ static void footswitch_change_bank(tFootswitchHandler* handler, const tFootswitc
         handler->current_bank = new_bank;
 
         // release mutex
-        xSemaphoreGive(&FootswitchBankMux);
+        xSemaphoreGive(FootswitchBankMux);
     }
     else
     {
