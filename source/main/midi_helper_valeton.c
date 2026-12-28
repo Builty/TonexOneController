@@ -1016,6 +1016,8 @@ esp_err_t midi_helper_valeton_adjust_param_via_midi(uint8_t change_num, uint8_t 
 
         // gap for expansion
 
+        // note: 105 used for footswitches
+
         case 116: 
         {
             //preset down
@@ -1649,7 +1651,8 @@ uint16_t midi_helper_valeton_get_param_for_change_num(uint8_t change_num, uint8_
         } break;
 
         // gap for expansion
-
+        // 105 used for footswitches
+        
         case 116: 
         {
             // preset down

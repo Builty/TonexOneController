@@ -598,8 +598,7 @@ static void gatts_profile_a_event_handler(esp_gatts_cb_event_t event, esp_gatt_i
 
             if (gls_profile_tab[PROFILE_A_APP_ID].char_handle == param->write.handle)
             {
-                midi_helper_process_incoming_data(param->write.value, param->write.len, midi_serial_channel, 1,
-                                                  MIDI_FEEDBACK_SOURCE_BLE_PERIPHERAL);
+                midi_helper_process_incoming_data(param->write.value, param->write.len, midi_serial_channel, 1, MIDI_FEEDBACK_SOURCE_BLE_PERIPHERAL);
             }
             else if (gls_profile_tab[PROFILE_A_APP_ID].descr_handle == param->write.handle && param->write.len == 2)
             {

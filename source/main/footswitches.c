@@ -105,7 +105,7 @@ typedef struct
 
 static tFootswitchControl FootswitchControl;
 static SemaphoreHandle_t I2CMutexHandle;
-static portMUX_TYPE FootswitchBankMux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t FootswitchBankMux;
 
 static const __attribute__((unused)) tFootswitchLayoutEntry FootswitchLayouts[FOOTSWITCH_LAYOUT_LAST] = 
 {
@@ -155,10 +155,20 @@ static uint8_t get_banks_count(const tFootswitchLayoutEntry* layout)
 *****************************************************************************/
 static uint16_t footswitch_get_current_bank(tFootswitchHandler* handler)
 {
-    uint16_t current_bank;
-    portENTER_CRITICAL(&FootswitchBankMux);
-    current_bank = handler->current_bank;
-    portEXIT_CRITICAL(&FootswitchBankMux);
+    uint16_t current_bank = 0;
+
+    if (xSemaphoreTake(FootswitchBankMux, pdMS_TO_TICKS(200)) == pdTRUE)
+    {
+        current_bank = handler->current_bank;
+    
+        // release mutex
+        xSemaphoreGive(FootswitchBankMux);
+    }
+    else
+    {
+        ESP_LOGE(TAG, "footswitch_get_current_bank Mutex timeout!");   
+    }
+    
     return current_bank;
 }
 
@@ -173,44 +183,53 @@ static void footswitch_change_bank(tFootswitchHandler* handler, const tFootswitc
 {
     uint8_t banks_count = get_banks_count(layout);
     uint8_t loop_around = control_get_config_item_int(CONFIG_ITEM_LOOP_AROUND);
-    uint16_t current_bank;
-    uint16_t new_bank;
+    uint16_t current_bank = 0;
+    uint16_t new_bank = 0;
 
     if (banks_count == 0)
     {
         return;
     }
-
-    portENTER_CRITICAL(&FootswitchBankMux);
-    current_bank = handler->current_bank;
-    if (current_bank >= banks_count)
+    
+    if (xSemaphoreTake(FootswitchBankMux, pdMS_TO_TICKS(200)) == pdTRUE)
     {
-        current_bank = banks_count - 1;
-    }
-    new_bank = current_bank;
+        current_bank = handler->current_bank;
 
-    if (bank_up)
-    {
-        if (loop_around)
+        if (current_bank >= banks_count)
         {
-            new_bank = ((current_bank + 1) < banks_count) ? (current_bank + 1) : 0;
+            current_bank = banks_count - 1;
         }
-        else if ((current_bank + 1) < banks_count)
-        {
-            new_bank++;
-        }
-    }
-    else if (loop_around)
-    {
-        new_bank = (current_bank > 0) ? (current_bank - 1) : (banks_count - 1);
-    }
-    else if (current_bank > 0)
-    {
-        new_bank--;
-    }
+        new_bank = current_bank;
 
-    handler->current_bank = new_bank;
-    portEXIT_CRITICAL(&FootswitchBankMux);
+        if (bank_up)
+        {
+            if (loop_around)
+            {
+                new_bank = ((current_bank + 1) < banks_count) ? (current_bank + 1) : 0;
+            }
+            else if ((current_bank + 1) < banks_count)
+            {
+                new_bank++;
+            }
+        }
+        else if (loop_around)
+        {
+            new_bank = (current_bank > 0) ? (current_bank - 1) : (banks_count - 1);
+        }
+        else if (current_bank > 0)
+        {
+            new_bank--;
+        }
+
+        handler->current_bank = new_bank;
+
+        // release mutex
+        xSemaphoreGive(&FootswitchBankMux);
+    }
+    else
+    {
+        ESP_LOGE(TAG, "footswitch_get_current_bank Mutex timeout!");   
+    }
 
     if (new_bank != current_bank)
     {
@@ -232,6 +251,7 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
     float new_value;
     tModellerParameter* param_ptr;
 
+    // get the parameter that corresponds to this Midi control change value
     param = midi_helper_get_param_for_change_num(config->CC, config->Value_1, config->Value_2);
     ESP_LOGI(TAG, "Footswitch FX pressed. Index %d. Param %d", (int)index, (int)param);
 
@@ -242,8 +262,10 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
 
     if (control_get_connected_modeller_params_locked_access(&param_ptr) == ESP_OK)
     {
+        // is the parameter a boolean type?
         if (param_ptr[param].Type == MODELLER_PARAM_TYPE_SWITCH)
         {
+            // toggle the current value
             if (param_ptr[param].Value == 0)
             {
                 new_value = 1;
@@ -258,7 +280,11 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
         }
         else if (param_ptr[param].Type == MODELLER_PARAM_TYPE_SELECT)
         {
+            // save current value before we release the locked access
+            // select params are really integers saved as floats
             uint8_t current_select_val = (uint8_t)param_ptr[param].Value;
+
+            // release access now as midi helper needs the mutex
             control_release_connected_modeller_params_locked_access();
 
             if (current_select_val == config->Value_1)
@@ -274,11 +300,22 @@ static void footswitch_toggle_effect(tExternalFootswitchEffectConfig* config, ui
         }
         else if (param_ptr[param].Type == MODELLER_PARAM_TYPE_RANGE)
         {
+            // save current value before we release the locked access
             float current_param_value = param_ptr[param].Value;
+
+            // release access now as midi helper needs the mutex
             control_release_connected_modeller_params_locked_access();
 
+            // flip between value 1 and value 2
+            // get value 1 (Midi 0..127) scaled back to a float to it can be compared with the current param value (a float)
             float value_1 = midi_helper_scale_midi_to_float(param, config->Value_1);
+
+            // note here: scaling Midi to float may result in rounding errors. This check is to make sure
+            // we can find the current value without missing it due to slight difference
             float param_diff = fabs(current_param_value - value_1);
+
+            // debug
+            //ESP_LOGI(TAG, "Footswitch FX Param difference %f", param_diff);    
 
             if (param_diff < 0.1f)
             {
@@ -977,17 +1014,22 @@ void footswitch_task(void *arg)
 
     // get preset switching layout for external footswitches
     FootswitchControl.external_switch_mode = control_get_config_item_int(CONFIG_ITEM_EXT_FOOTSW_PRESET_LAYOUT);
-    if ((FootswitchControl.external_switch_mode < FOOTSWITCH_LAYOUT_LAST) &&
-        (FootswitchControl.external_switch_mode != FOOTSWITCH_LAYOUT_DISABLED))
+    if ((FootswitchControl.external_switch_mode < FOOTSWITCH_LAYOUT_LAST) && (FootswitchControl.external_switch_mode != FOOTSWITCH_LAYOUT_DISABLED))
     {
         const tFootswitchLayoutEntry* layout = &FootswitchLayouts[FootswitchControl.external_switch_mode];
         if (layout->presets_per_bank > 0)
         {
             uint16_t current_preset_order = control_get_current_preset_order_index();
-            portENTER_CRITICAL(&FootswitchBankMux);
-            FootswitchControl.Handlers[FOOTSWITCH_HANDLER_EXTERNAL_PRESETS].current_bank =
-                current_preset_order / layout->presets_per_bank;
-            portEXIT_CRITICAL(&FootswitchBankMux);
+
+            if (xSemaphoreTake(FootswitchBankMux, pdMS_TO_TICKS(200)) == pdTRUE)
+            {
+                FootswitchControl.Handlers[FOOTSWITCH_HANDLER_EXTERNAL_PRESETS].current_bank = current_preset_order / layout->presets_per_bank;
+                xSemaphoreGive(FootswitchBankMux);
+            }
+            else
+            {
+                ESP_LOGE(TAG, "footswitch_task Mutex timeout!");   
+            }
         }
     }
 
@@ -1192,6 +1234,13 @@ void footswitches_init(i2c_master_bus_handle_t bus_handle, SemaphoreHandle_t I2C
 
     // save handles
     I2CMutexHandle = I2CMutex;
+
+    // create mutex
+    FootswitchBankMux = xSemaphoreCreateMutex();
+    if (FootswitchBankMux == NULL)
+    {
+        ESP_LOGE(TAG, "FootswitchBankMux Mutex create failed!");
+    }
 
 #if CONFIG_TONEX_CONTROLLER_GPIO_FOOTSWITCHES    
     // init GPIO

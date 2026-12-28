@@ -601,7 +601,7 @@ static uint8_t process_control_command(tControlMessage* message)
 
                 case CONFIG_ITEM_WIFI_MODE:
                 {
-                    ESP_LOGI(TAG, "Config set WiFi modee %d", (int)message->Value);
+                    ESP_LOGI(TAG, "Config set WiFi mode %d", (int)message->Value);
                     ControlData.ConfigData.WiFiConfig.WiFiMode = (uint8_t)message->Value;
                 } break;
 
@@ -1510,11 +1510,9 @@ uint32_t control_get_current_preset_index(void)
 *****************************************************************************/
 uint32_t control_get_current_preset_order_index(void)
 {
-    uint8_t order_index =
-        PresetIndexForOrderValue((uint8_t)ControlData.PresetIndex);
-    return order_index == (uint8_t)-1
-        ? ControlData.PresetIndex
-        : order_index;
+    uint8_t order_index = PresetIndexForOrderValue((uint8_t)ControlData.PresetIndex);
+
+    return order_index == (uint8_t)-1 ? ControlData.PresetIndex : order_index;
 }
 
 /****************************************************************************
@@ -2120,6 +2118,13 @@ void control_set_sync_complete(void)
     }
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 void control_reset_sync_complete(void)
 {
     ControlData.SyncComplete = 0;
@@ -2154,7 +2159,8 @@ static uint8_t PresetIndexForOrderValue(uint8_t value)
             return i;
         }
     }
-    return -1;
+    
+    return 0;
 }
 
 /****************************************************************************

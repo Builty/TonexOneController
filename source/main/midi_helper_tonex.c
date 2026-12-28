@@ -1108,7 +1108,7 @@ esp_err_t midi_helper_tonex_adjust_param_via_midi(uint8_t change_num, uint8_t mi
             value = tonex_params_clamp_value(param, value);
         } break;
 
-        // 105 not used
+        // 105 used for footswitches
 
         case 106:
         {
@@ -1883,7 +1883,7 @@ uint16_t midi_helper_tonex_get_param_for_change_num(uint8_t change_num, uint8_t 
             param = TONEX_PARAM_MODEX_MIX;
         } break;
 
-        // 105 not used
+        // 105 used for footswitches
 
         case 106:
         {        

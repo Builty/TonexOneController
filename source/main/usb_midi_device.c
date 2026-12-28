@@ -259,6 +259,13 @@ void usb_midi_device_deinit(void)
     DEBUG_LOG_USB("USB Midi closed");
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 esp_err_t usb_midi_device_send_cc(uint8_t channel, uint8_t cc, uint8_t value)
 {
     uint8_t packet[4] = {
@@ -285,6 +292,13 @@ esp_err_t usb_midi_device_send_cc(uint8_t channel, uint8_t cc, uint8_t value)
     return err;
 }
 
+/****************************************************************************
+* NAME:        
+* DESCRIPTION: 
+* PARAMETERS:  
+* RETURN:      
+* NOTES:       
+*****************************************************************************/
 esp_err_t usb_midi_device_send_sysex(const uint8_t* data, uint16_t length)
 {
     esp_err_t err = ESP_ERR_INVALID_STATE;
