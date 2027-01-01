@@ -67,6 +67,7 @@ limitations under the License.
 #include "display.h"
 #include "wifi_config.h"
 #include "tonex_params.h"
+#include "midi_feedback.h"
 
 static const char *TAG = "app_Tonex";
 
@@ -692,7 +693,7 @@ static TonexStatus usb_tonex_parse_param_changed(uint8_t* unframed, uint16_t len
             // skip the marker
             temp_ptr++;
 
-            if (tonex_params_get_locked_access(&param_ptr) == ESP_OK)
+            if (param_index < TONEX_PARAM_LAST && tonex_params_get_locked_access(&param_ptr) == ESP_OK)
             {
                 // get the value
                 memcpy((void*)&param_ptr[param_index].Value, (void*)temp_ptr, sizeof(float));
@@ -701,6 +702,7 @@ static TonexStatus usb_tonex_parse_param_changed(uint8_t* unframed, uint16_t len
                 tonex_params_release_locked_access();
 
                 ESP_LOGI(TAG, "Param changed index: %d value: %f", (int)param_index, temp_val);
+                midi_feedback_parameter_changed(param_index, temp_val);
 
                 // signal to refresh param UI
                 UI_RefreshParameterValues();
@@ -751,6 +753,7 @@ static TonexStatus usb_tonex_parse_param_changed(uint8_t* unframed, uint16_t len
                     param_ptr[TONEX_GLOBAL_BPM].Value = temp_val;
 
                     tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(TONEX_GLOBAL_BPM, temp_val);
                 }
 
                 ESP_LOGI(TAG, "Got preset tempo: %3.2f", temp_val);

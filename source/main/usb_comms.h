@@ -19,6 +19,9 @@ limitations under the License.
 #ifndef _USB_COMMS_H
 #define _USB_COMMS_H
 
+#include "usb/usb_host.h"
+#include "midi_feedback.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -75,6 +78,7 @@ void init_usb_comms(void);
 // thread safe public API
 void usb_set_preset(uint32_t preset);
 void usb_modify_parameter(uint16_t index, float value);
+void usb_modify_parameter_from_source(uint16_t index, float value, midi_feedback_source_t source);
 void usb_load_preset_to_slot_a(uint32_t preset);
 void usb_load_preset_to_slot_b(uint32_t preset);
 void usb_set_ab_slots(uint32_t preset_a, uint32_t preset_b);

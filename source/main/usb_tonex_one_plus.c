@@ -57,6 +57,7 @@ limitations under the License.
 #include "display.h"
 #include "wifi_config.h"
 #include "tonex_params.h"
+#include "midi_feedback.h"
 
 static const char *TAG = "app_TonexOnePlus";
 
@@ -982,10 +983,12 @@ static TonexStatus usb_tonex_one_plus_parse_param_changed(uint8_t* unframed, uin
 
     // try to locate the start of the parameter index
     // try marker 1
+    uint8_t is_global = 1;
     uint8_t* temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker_1, sizeof(param_start_marker_1));
     if (temp_ptr == NULL)
     {
         // 1 not found, try marker 2
+        is_global = 0;
         temp_ptr = memmem((void*)&unframed[index], length, (void*)param_start_marker_2, sizeof(param_start_marker_2));
     }
     
@@ -1011,7 +1014,7 @@ static TonexStatus usb_tonex_one_plus_parse_param_changed(uint8_t* unframed, uin
 
             ESP_LOGI(TAG, "Got param change. Index: %d. Value: %3.2f", (int)param_index, value);
 
-            if (param_index == 0x00)
+            if (is_global && param_index == 0x00)
             {
                 // global volume
                 // Big Tonex uses values -40 to +3, and One uses values from 0 to 10.
@@ -1024,9 +1027,19 @@ static TonexStatus usb_tonex_one_plus_parse_param_changed(uint8_t* unframed, uin
                     param_ptr[TONEX_GLOBAL_MASTER_VOLUME].Value = scaled_value;
 
                     tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(TONEX_GLOBAL_MASTER_VOLUME, scaled_value);
                 }
 
                 ESP_LOGI(TAG, "Got global volume: raw:%3.2f  scaled:%3.2f", value, scaled_value);
+            }
+            else if (!is_global && param_index < TONEX_PARAM_LAST)
+            {
+                if (tonex_params_get_locked_access(&param_ptr) == ESP_OK)
+                {
+                    param_ptr[param_index].Value = value;
+                    tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(param_index, value);
+                }
             }
         }
         else
@@ -1075,6 +1088,7 @@ static TonexStatus usb_tonex_one_plus_parse_param_changed(uint8_t* unframed, uin
                     param_ptr[TONEX_GLOBAL_BPM].Value = value;
 
                     tonex_params_release_locked_access();
+                    midi_feedback_parameter_changed(TONEX_GLOBAL_BPM, value);
                 }
 
                 ESP_LOGI(TAG, "Got preset tempo: %3.2f", value);
