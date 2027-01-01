@@ -65,7 +65,7 @@ typedef struct
 
 static const char *TAG = "midi_feedback";
 static QueueHandle_t feedback_queue;
-static portMUX_TYPE pending_mux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t pending_mux;
 static midi_feedback_pending_t pending_parameters[MIDI_FEEDBACK_PENDING_COUNT];
 static uint32_t pending_sequence;
 
@@ -361,8 +361,7 @@ static void midi_feedback_send_snapshot(void)
         control_release_connected_modeller_params_locked_access();
 
         sent[param] = 1;
-        midi_feedback_send_cc(MIDI_FEEDBACK_SOURCE_MODELLER, (uint8_t)cc,
-                              midi_feedback_value_to_midi(&parameter));
+        midi_feedback_send_cc(MIDI_FEEDBACK_SOURCE_MODELLER, (uint8_t)cc, midi_feedback_value_to_midi(&parameter));
         sent_count++;
 
         if (!control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) ||
@@ -403,6 +402,9 @@ static void midi_feedback_task(void *arg)
         {
             midi_feedback_send_parameter(event.source, event.param, event.value);
         }
+
+        // don't hog CPU
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
 
@@ -419,6 +421,14 @@ void midi_feedback_init(void)
     if (feedback_queue == NULL)
     {
         ESP_LOGE(TAG, "Unable to create MIDI feedback queue");
+        return;
+    }
+
+    // create mutex
+    pending_mux = xSemaphoreCreateMutex();
+    if (pending_mux == NULL)
+    {
+        ESP_LOGE(TAG, "midi_feedback_init Mutex create failed!");
         return;
     }
 
@@ -446,8 +456,7 @@ void midi_feedback_request_snapshot(void)
         .value = 0.0f
     };
 
-    if (feedback_queue == NULL || !control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) ||
-        !control_get_sync_complete())
+    if ((feedback_queue == NULL) || !control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) || !control_get_sync_complete())
     {
         return;
     }
@@ -478,43 +487,44 @@ void midi_feedback_mark_parameter_source(midi_feedback_source_t source, uint16_t
         return;
     }
 
-    if (param < midi_feedback_get_param_count() && control_get_connected_modeller_params_locked_access(&params) == ESP_OK)
+    if ((param < midi_feedback_get_param_count()) && control_get_connected_modeller_params_locked_access(&params) == ESP_OK)
     {
-        if (params[param].Type != MODELLER_PARAM_TYPE_SWITCH &&
-            params[param].Max > params[param].Min)
+        if ((params[param].Type != MODELLER_PARAM_TYPE_SWITCH) && (params[param].Max > params[param].Min))
         {
-            tolerance = (params[param].Max - params[param].Min) / 127.0f + 0.0001f;
+            tolerance = ((params[param].Max - params[param].Min) / 127.0f) + 0.0001f;
         }
         control_release_connected_modeller_params_locked_access();
     }
 
-    portENTER_CRITICAL(&pending_mux);
-    for (uint8_t i = 0; i < MIDI_FEEDBACK_PENDING_COUNT; i++)
+    if (xSemaphoreTake(pending_mux, pdMS_TO_TICKS(200)) == pdTRUE)
     {
-        if (pending_parameters[i].valid &&
-            (TickType_t)(now - pending_parameters[i].created) >= pdMS_TO_TICKS(MIDI_FEEDBACK_PENDING_TIMEOUT_MS))
+        for (uint8_t i = 0; i < MIDI_FEEDBACK_PENDING_COUNT; i++)
         {
-            pending_parameters[i].valid = 0;
+            if (pending_parameters[i].valid && (TickType_t)(now - pending_parameters[i].created) >= pdMS_TO_TICKS(MIDI_FEEDBACK_PENDING_TIMEOUT_MS))
+            {
+                pending_parameters[i].valid = 0;
+            }
+            if (!pending_parameters[i].valid && selected < 0)
+            {
+                selected = (int8_t)i;
+            }
         }
-        if (!pending_parameters[i].valid && selected < 0)
+
+        if (selected < 0)
         {
-            selected = (int8_t)i;
+            selected = (int8_t)(pending_sequence % MIDI_FEEDBACK_PENDING_COUNT);
         }
-    }
 
-    if (selected < 0)
-    {
-        selected = (int8_t)(pending_sequence % MIDI_FEEDBACK_PENDING_COUNT);
-    }
+        pending_parameters[(uint8_t)selected].sequence = ++pending_sequence;
+        pending_parameters[(uint8_t)selected].created = now;
+        pending_parameters[(uint8_t)selected].source = source;
+        pending_parameters[(uint8_t)selected].param = param;
+        pending_parameters[(uint8_t)selected].value = value;
+        pending_parameters[(uint8_t)selected].tolerance = tolerance;
+        pending_parameters[(uint8_t)selected].valid = 1;
 
-    pending_parameters[(uint8_t)selected].sequence = ++pending_sequence;
-    pending_parameters[(uint8_t)selected].created = now;
-    pending_parameters[(uint8_t)selected].source = source;
-    pending_parameters[(uint8_t)selected].param = param;
-    pending_parameters[(uint8_t)selected].value = value;
-    pending_parameters[(uint8_t)selected].tolerance = tolerance;
-    pending_parameters[(uint8_t)selected].valid = 1;
-    portEXIT_CRITICAL(&pending_mux);
+        xSemaphoreGive(pending_mux);
+    }
 }
 
 /****************************************************************************
@@ -526,17 +536,20 @@ void midi_feedback_mark_parameter_source(midi_feedback_source_t source, uint16_t
 *****************************************************************************/
 void midi_feedback_clear_parameter_source(midi_feedback_source_t source, uint16_t param, float value)
 {
-    portENTER_CRITICAL(&pending_mux);
-    for (uint8_t i = 0; i < MIDI_FEEDBACK_PENDING_COUNT; i++)
+    if (xSemaphoreTake(pending_mux, pdMS_TO_TICKS(200)) == pdTRUE)
     {
-        if (pending_parameters[i].valid && pending_parameters[i].source == source &&
-            pending_parameters[i].param == param && fabsf(pending_parameters[i].value - value) < 0.0001f)
+        for (uint8_t i = 0; i < MIDI_FEEDBACK_PENDING_COUNT; i++)
         {
-            pending_parameters[i].valid = 0;
-            break;
+            if (pending_parameters[i].valid && (pending_parameters[i].source == source) &&
+                (pending_parameters[i].param == param) && 
+                (fabsf(pending_parameters[i].value - value) < 0.0001f))
+            {
+                pending_parameters[i].valid = 0;
+                break;
+            }
         }
+        xSemaphoreGive(pending_mux);
     }
-    portEXIT_CRITICAL(&pending_mux);
 }
 
 /****************************************************************************
@@ -555,8 +568,7 @@ void midi_feedback_queue_parameter(midi_feedback_source_t source, uint16_t param
         .value = value
     };
 
-    if (feedback_queue != NULL && control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) &&
-        xQueueSend(feedback_queue, &event, 0) != pdTRUE)
+    if (feedback_queue != NULL && control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) && xQueueSend(feedback_queue, &event, 0) != pdTRUE)
     {
         ESP_LOGW(TAG, "MIDI feedback queue full; parameter update dropped");
     }
@@ -575,36 +587,37 @@ void midi_feedback_parameter_changed(uint16_t param, float value)
     int8_t matched_index = -1;
     TickType_t now = xTaskGetTickCount();
 
-    if (feedback_queue == NULL || !control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) ||
-        !control_get_sync_complete())
+    if ((feedback_queue == NULL) || !control_get_config_item_int(CONFIG_ITEM_MIDI_FEEDBACK_ENABLE) || !control_get_sync_complete())
     {
         return;
     }
 
-    portENTER_CRITICAL(&pending_mux);
-    for (uint8_t i = 0; i < MIDI_FEEDBACK_PENDING_COUNT; i++)
+    if (xSemaphoreTake(pending_mux, pdMS_TO_TICKS(200)) == pdTRUE)
     {
-        midi_feedback_pending_t *pending = &pending_parameters[i];
-        if (pending->valid &&
-            (TickType_t)(now - pending->created) >= pdMS_TO_TICKS(MIDI_FEEDBACK_PENDING_TIMEOUT_MS))
+        for (uint8_t i = 0; i < MIDI_FEEDBACK_PENDING_COUNT; i++)
         {
-            pending->valid = 0;
-        }
-        if (pending->valid && pending->param == param)
-        {
-            if (fabsf(pending->value - value) <= pending->tolerance &&
-                pending->sequence >= latest_exact_sequence)
+            midi_feedback_pending_t *pending = &pending_parameters[i];
+            if (pending->valid && (TickType_t)(now - pending->created) >= pdMS_TO_TICKS(MIDI_FEEDBACK_PENDING_TIMEOUT_MS))
             {
-                latest_exact_sequence = pending->sequence;
-                matched_index = (int8_t)i;
+                pending->valid = 0;
+            }
+            
+            if (pending->valid && pending->param == param)
+            {
+                if (fabsf(pending->value - value) <= pending->tolerance && (pending->sequence >= latest_exact_sequence))
+                {
+                    latest_exact_sequence = pending->sequence;
+                    matched_index = (int8_t)i;
+                }
             }
         }
+        
+        if (matched_index >= 0)
+        {
+            pending_parameters[(uint8_t)matched_index].valid = 0;
+        }
+        xSemaphoreGive(pending_mux);
     }
-    if (matched_index >= 0)
-    {
-        pending_parameters[(uint8_t)matched_index].valid = 0;
-    }
-    portEXIT_CRITICAL(&pending_mux);
 
     if (matched_index < 0)
     {
@@ -621,7 +634,9 @@ void midi_feedback_parameter_changed(uint16_t param, float value)
 *****************************************************************************/
 void midi_feedback_clear_pending_sources(void)
 {
-    portENTER_CRITICAL(&pending_mux);
-    memset(pending_parameters, 0, sizeof(pending_parameters));
-    portEXIT_CRITICAL(&pending_mux);
+    if (xSemaphoreTake(pending_mux, pdMS_TO_TICKS(200)) == pdTRUE)
+    {
+        memset(pending_parameters, 0, sizeof(pending_parameters));
+        xSemaphoreGive(pending_mux);
+    }
 }
